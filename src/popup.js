@@ -27,6 +27,13 @@
 // «Передать сессию» в окне: сессию в форму заказа кладёт скрипт страницы заказа. Получилось — пропуск тут же говорит
 // «в заказе», и через мгновение окно уступает место странице заказа (там «Включить»). Первая версия закрывала окно
 // сразу, без единого слова, — это выглядело как сбой. Сессия уже в заказе — кнопки «Передать сессию» нет вовсе.
+//
+// Третье окно — страница проверки личности Claude. Нажали значок на ней — окно предлагает пройти проверку за человека, а
+// «Пройти за меня» открывает оформление услуги на сайте магазина. ⚠️ Окну для этого нужен только адрес вкладки перед
+// глазами (право `activeTab` — браузер выдаёт его по нажатию на значок): он сверяется со страницей проверки и
+// забывается — не хранится, не показывается, никуда не уходит; содержимое страницы окно не читает и не меняет. Порядок
+// окон — один, `protocol.pickWindow`: заказ перед глазами, страница проверки, заказ в другой вкладке, список. Без
+// нажатия окно ничего не открывает.
 ;(function (root) {
   'use strict'
 
@@ -40,6 +47,11 @@
   const SITE = P.originsOf(MATCHES)[0] || 'https://astrum.shop'
   /** Где лежит открытый код расширения — адрес из манифеста (`homepage_url`); в самом коде чужих адресов нет. */
   const REPO = manifest.homepage_url || SITE
+  /**
+   * Окно для страницы проверки — только в сборке с правом `activeTab`: без него адрес вкладки не виден. В запасной
+   * сборке «только Скопировать» права нет, и окно остаётся списком сервисов.
+   */
+  const VERIFY_ON = Array.isArray(manifest.permissions) && manifest.permissions.includes('activeTab')
   const rootEl = document.getElementById('root')
   // Быстрый взгляд «вошёл ли человек» окно делает САМО, по cookie: фон расширения между нажатиями спит, и его
   // пробуждение стоило окну до полусекунды пустоты при первом открытии (замер 10.11.2026). Саму сессию окно так не
@@ -246,23 +258,45 @@
     return {
       key: 'list:' + rows.map((r) => r.look).join(','),
       head: LIST_HEAD,
-      html: `<div class="hb"><div class="h2">Сессии в этом браузере</div>${orders}</div><div class="mlist">${rows.map((r) => r.html).join('')}</div><div class="note">Расширение видит только сайты этих сервисов и само ничего не отправляет · ${HOW_LINK}</div>`,
+      html: `<div class="hb"><div class="h2">Сессии в этом браузере</div>${orders}</div><div class="mlist">${rows.map((r) => r.html).join('')}</div><div class="note">Видит только сайты этих сервисов и адрес вкладки; само ничего не отправляет · ${HOW_LINK}</div>`,
     }
   }
+
+  // ───── Карточки «значок — заголовок — пояснение»: «Как это устроено» и страница проверки ─────
+  const SHIELD = '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>'
+  const FACE = '<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01"/><path d="M15 9h.01"/>'
+  const cards = (list) => list.map(([icon, title, text]) => `<div class="it"><span class="ib">${svg(icon, 16)}</span><div><div class="t">${title}</div><div class="d">${text}</div></div></div>`).join('')
 
   // ───── Как это устроено ─────
   const HOW = [
     ['<path d="M9 11V6a2 2 0 1 1 4 0v5"/><path d="M13 10.5a2 2 0 1 1 4 0V12"/><path d="M17 11.5a2 2 0 1 1 4 0V16a6 6 0 0 1-6 6h-2a6 6 0 0 1-5.2-3L5 15.5a2 2 0 0 1 3.4-2L9 14"/>', 'Только по вашему нажатию', 'Пока вы не нажали «Передать сессию» или «Скопировать», сессия никуда не уходит: расширение только смотрит, вошли ли вы.'],
     ['<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="m10 17 5-5-5-5"/><path d="M15 12H3"/>', 'Сессия — это уже выполненный вход', 'Пароль мы не узнаём.'],
-    ['<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>', 'Уходит только в ваш заказ', 'Расширение ничего не хранит и больше никуда не отправляет. По сессии мы только включим подписку — потом её данные удалятся.'],
-    ['<path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/>', 'Видит только сессию, почту и тариф аккаунта', 'На сайтах этих сервисов. Другие сайты, историю и пароли — нет.'],
+    [SHIELD, 'Уходит только в ваш заказ', 'Расширение ничего не хранит и больше никуда не отправляет. По сессии мы только включим подписку — потом её данные удалятся.'],
+    ['<path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/>', 'Видит сессию, почту, тариф и адрес вкладки', 'Сессию, почту и тариф — на сайтах этих сервисов. Адрес вкладки — только чтобы узнать страницу проверки Claude; он не сохраняется. Историю и пароли — нет.'],
   ]
   function howView() {
-    const items = HOW.map(([icon, title, text]) => `<div class="it"><span class="ib">${svg(icon, 16)}</span><div><div class="t">${title}</div><div class="d">${text}</div></div></div>`).join('')
     return {
       key: 'how',
       head: `<div class="hd"><button type="button" class="back" data-act="back" aria-label="Назад">${BACK}</button><b>Как это устроено</b></div>`,
-      html: `<div class="how">${items}</div><div class="note">После включения можно выйти из аккаунта и войти снова — старая сессия перестанет работать · ${ABOUT_LINK}</div>`,
+      html: `<div class="how">${cards(HOW)}</div><div class="note">После включения можно выйти из аккаунта и войти снова — старая сессия перестанет работать · ${ABOUT_LINK}</div>`,
+    }
+  }
+
+  // ───── Страница проверки личности Claude ─────
+  const VERIFY = [
+    [FACE, 'Пройдём её за вас', 'Оформление и оплата — на сайте.'],
+    [SHIELD, 'Страницу Claude не трогаем', 'Смотрит только адрес вкладки: содержимое не читает, ничего не отправляет.'],
+  ]
+  /**
+   * Окно на странице проверки личности Claude: что предлагаем, что расширение делает со страницей (ничего) и одна белая
+   * кнопка. Шапка — с логотипом, как у списка: пропуска здесь нет. Сайт называется под кнопкой — до нажатия видно, куда
+   * она ведёт.
+   */
+  function verifyView() {
+    return {
+      key: 'verify',
+      head: LIST_HEAD,
+      html: `<div class="hb"><div class="h2">Claude просит проверку личности</div></div><div class="how">${cards(VERIFY)}</div><div class="cta"><button type="button" class="white" data-act="kyc">Пройти за меня ${OUT(15, 2.2)}</button></div><div class="note">Откроется astrum.shop · ${HOW_LINK}</div>`,
     }
   }
 
@@ -279,7 +313,7 @@
    * подряд — отсчёт первой видел чужое состояние и уходил, не погасив её зелёную кромку, и она горела, пока окно не
    * закроют.
    */
-  const model = { ready: false, slow: false, pick: null, statuses: {}, copy: {}, how: false, busy: false, flop: false }
+  const model = { ready: false, slow: false, pick: null, verify: false, statuses: {}, copy: {}, how: false, busy: false, flop: false }
   /** Отсчёты возврата строк к «Скопировать» — по сервисам. */
   const copyTimers = {}
   /** Что сейчас на экране: вид (по нему решаем, перерисовывать ли целиком) и шапка. */
@@ -289,6 +323,7 @@
     if (model.how) return howView()
     if (!model.ready) return loadView(model.slow)
     if (model.pick) return passView(model.pick, model.statuses[model.pick.wants] || null, model.busy, model.flop)
+    if (model.verify) return verifyView()
     return listView(model.statuses, model.copy)
   }
 
@@ -352,8 +387,22 @@
     }
   }
 
-  /** Заказ, которому нужна сессия, — среди открытых вкладок сайта (или `null`). */
-  async function findOrder() {
+  /**
+   * Вкладка перед глазами — её номер и адрес. ⚠️ Окно читает адрес ОДНОЙ вкладки: той, на которой нажали значок (один
+   * запрос `active + lastFocusedWindow`, ответ — только `frontTabOf`). Право на неё даёт `activeTab` и только на время,
+   * пока человек на этой странице. Адрес нужен лишь затем, чтобы узнать страницу проверки Claude (`pickWindow`): он не
+   * хранится, не показывается и никуда не уходит. Не вышло спросить — «вкладки не видно», окно остаётся списком.
+   */
+  async function frontTab() {
+    try {
+      return P.frontTabOf(await api.tabs.query({ active: true, lastFocusedWindow: true }))
+    } catch {
+      return { id: null, url: null }
+    }
+  }
+
+  /** Заказ, которому нужна сессия, — среди открытых вкладок сайта (или `null`). `front` — обещание `frontTab()`. */
+  async function findOrder(front) {
     let tabs = []
     if (MATCHES.length) {
       try {
@@ -362,13 +411,7 @@
         tabs = []
       }
     }
-    let frontId = null
-    try {
-      const front = await api.tabs.query({ active: true, lastFocusedWindow: true })
-      frontId = front[0] ? front[0].id : null
-    } catch {
-      frontId = null
-    }
+    const frontId = (await front).id
     const answers = await Promise.all(
       tabs.map(async (tab) => {
         try {
@@ -408,15 +451,20 @@
       model.slow = true
       render()
     }, SLOW_MS)
-    // Какой заказ открыт и вошёл ли человек (по cookie, без сети) — разом: первый же кадр верный.
-    const [pick, quick] = await Promise.all([findOrder(), peekAll()])
+    // Какой заказ открыт, что за вкладка перед глазами и вошёл ли человек (по cookie, без сети) — разом: первый же кадр
+    // верный. Какое из трёх окон показать — решает `protocol.pickWindow`, а не этот код.
+    const front = frontTab()
+    const [pick, quick] = await Promise.all([findOrder(front), peekAll()])
     clearTimeout(slow)
-    model.pick = pick
+    const kind = P.pickWindow(VERIFY_ON ? (await front).url : null, pick)
+    model.pick = kind === 'pass' ? pick : null
+    model.verify = kind === 'verify'
     model.statuses = quick
     model.ready = true
     render()
     // Что не дочитано без сети (вошли ли в ChatGPT на самом деле, почта аккаунта) — следом и только по своим местам.
-    const need = (pick ? [pick.wants] : S.ORDER).filter((id) => !(model.statuses[id] && model.statuses[id].final))
+    // На странице проверки Claude к сервисам не обращаемся вовсе: окну нужен только адрес вкладки.
+    const need = model.verify ? [] : (pick ? [pick.wants] : S.ORDER).filter((id) => !(model.statuses[id] && model.statuses[id].final))
     if (!need.length) return
     const full = await ask({ type: 'status', services: need })
     for (const id of need) {
@@ -456,6 +504,11 @@
     },
     about() {
       api.tabs.create({ url: REPO })
+      window.close()
+    },
+    /** «Пройти за меня»: оформление услуги на сайте магазина в новой вкладке. Адрес вкладки, с которой пришли, туда не уходит. */
+    kyc() {
+      api.tabs.create({ url: P.KYC_CHECKOUT_URL })
       window.close()
     },
     login(target) {

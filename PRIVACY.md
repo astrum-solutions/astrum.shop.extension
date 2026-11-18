@@ -1,19 +1,21 @@
 # Расширение astrum.shop: какие данные оно видит
 
-Последнее изменение: 11 ноября 2026 · [English version](#english-version)
+Последнее изменение: 18 ноября 2026 · [English version](#english-version)
 
 **Коротко.** Расширение передаёт сессию Claude, ChatGPT, Grok или Higgsfield в ваш заказ на [astrum.shop](https://astrum.shop) —
-только по вашему нажатию. Оно ничего не хранит, своего сервера у него нет, рекламы и счётчиков в нём нет.
+только по вашему нажатию. А если вы нажали его значок на странице проверки личности Claude, окно предлагает пройти её
+за вас и по кнопке открывает страницу оформления этой услуги на сайте магазина. Расширение ничего не хранит, своего
+сервера у него нет, сторонней рекламы и счётчиков в нём нет.
 
 ### 1. Зачем нужно расширение
 
 1.1. Расширение astrum.shop для браузера передаёт сессию Claude, ChatGPT, Grok или Higgsfield в ваш заказ на сайте astrum.shop — чтобы мы включили оплаченную подписку на вашем аккаунте. Сессия — это уже выполненный вход в сервис. Пароль расширение не видит и не спрашивает.
 
-1.2. Другого назначения у расширения нет. В нём нет рекламы, счётчиков посещений и стороннего кода; код из сети оно не загружает. Код расширения открыт и лежит в этом репозитории.
+1.2. Второе, что делает расширение: если вы нажали его значок на странице проверки личности Claude (https://portal.anthropic.com/verify), окно предлагает пройти эту проверку за вас — это услуга магазина astrum.shop — и по кнопке «Пройти за меня» открывает в новой вкладке страницу оформления этой услуги на сайте магазина. Других назначений у расширения нет. В нём нет сторонней рекламы, счётчиков посещений и стороннего кода; код из сети оно не загружает. Код расширения открыт и лежит в этом репозитории.
 
 ### 2. Что расширение видит
 
-2.1. Расширение работает только на сайтах claude.ai, chatgpt.com, grok.com, higgsfield.ai и astrum.shop. На сайтах сервисов оно видит только то, что относится к вашему входу:
+2.1. Расширение работает только на сайтах claude.ai, chatgpt.com, grok.com, higgsfield.ai и astrum.shop; единственное исключение — адрес вкладки, на которой вы нажали значок (п. 2.5). На сайтах сервисов оно видит только то, что относится к вашему входу:
 
 - вошли ли вы в сервис в этом браузере;
 - адрес электронной почты и тариф аккаунта — чтобы вы видели, сессию какого аккаунта передаёте. Почту расширение показывает и помнит только в скрытом виде, например alex•••@gmail.com;
@@ -23,7 +25,9 @@
 
 2.3. На странице заказа astrum.shop расширение узнаёт, сессию какого сервиса ждёт заказ, а также номер и название заказа — чтобы показать их в своём окне.
 
-2.4. Другие сайты и историю браузера расширение не видит. Пароли, платёжные данные, переписку и содержимое ваших аккаунтов оно не читает.
+2.4. Другие сайты и историю браузера расширение не видит — кроме адреса вкладки, на которой вы нажали значок (п. 2.5). Пароли, платёжные данные, переписку и содержимое ваших аккаунтов оно не читает.
+
+2.5. Когда вы нажимаете значок расширения, браузер даёт ему временный доступ к вкладке, на которой вы нажали (право «Активная вкладка», activeTab; при установке оно предупреждения не вызывает). Расширение читает у этой вкладки только адрес — чтобы узнать, не страница ли это проверки личности Claude (portal.anthropic.com/verify). Название и содержимое страницы оно не читает и не меняет, других вкладок не просматривает; если это другая страница, адрес просто игнорируется. Браузер отзывает этот доступ, когда вы уходите на другой сайт или закрываете вкладку.
 
 ### 3. Когда и куда уходит сессия
 
@@ -35,11 +39,15 @@
 
 3.4. Другим сайтам, сервисам и людям расширение ничего не отправляет. Своего сервера у расширения нет.
 
+3.5. Кнопка «Пройти за меня» открывает в новой вкладке страницу оформления услуги на сайте магазина (https://astrum.shop/checkout?product=claude-identity-check&kyc_mode=portal) — обычную ссылку, как если бы вы открыли её сами. Адрес вашей вкладки и любые другие данные в неё не добавляются. Без вашего нажатия на кнопку ничего не открывается.
+
 ### 4. Что расширение хранит
 
 4.1. Сессию расширение не хранит: читает её в момент нажатия и сразу отдаёт.
 
 4.2. Не дольше минуты в памяти браузера остаются: вошли ли вы в сервис, почта в скрытом виде и название тарифа — чтобы окно расширения открывалось сразу. На диск расширение ничего не записывает и журналов не ведёт.
+
+4.3. Адрес вкладки не сохраняется: окно держит его в памяти, пока открыто, и забывает при закрытии. На диск, в журналы и в сеть он не попадает.
 
 ### 5. Что происходит с сессией в заказе
 
@@ -55,7 +63,8 @@
 
 - «Файлы cookie» (cookies) — узнать, вошли ли вы в сервис, и прочитать сессию Claude, Grok и Higgsfield;
 - доступ к сайтам claude.ai, chatgpt.com, grok.com и higgsfield.ai — узнать почту и тариф аккаунта и прочитать сессию ChatGPT;
-- доступ к сайту astrum.shop и «Скрипты» (scripting) — связать расширение со страницей вашего заказа, в том числе во вкладке, которая уже была открыта при установке.
+- доступ к сайту astrum.shop и «Скрипты» (scripting) — связать расширение со страницей вашего заказа, в том числе во вкладке, которая уже была открыта при установке;
+- «Активная вкладка» (activeTab) — узнать адрес вкладки, на которой вы нажали значок расширения, и показать окно для страницы проверки личности Claude. Браузер выдаёт этот доступ только по вашему нажатию и только на эту вкладку; расширение не читает и не меняет содержимое страниц.
 
 ### 7. Как отозвать доступ
 
@@ -76,18 +85,20 @@
 ## English version
 
 **In short.** The extension passes your Claude, ChatGPT, Grok or Higgsfield session into your order on
-[astrum.shop](https://astrum.shop) — only when you click. It stores nothing, has no server of its own, and contains no
-ads or analytics.
+[astrum.shop](https://astrum.shop) — only when you click. And if you click its icon on Claude's identity-verification
+page, its window offers to complete that verification for you and, on a button press, opens the page for ordering that
+service on the store's website. The extension stores nothing, has no server of its own, and contains no third-party ads
+or analytics.
 
 ### 1. What the extension is for
 
 1.1. The astrum.shop browser extension passes your Claude, ChatGPT, Grok or Higgsfield session into your order on astrum.shop, so that we can activate the subscription you paid for on your own account. A session is a sign-in you have already completed. The extension never sees or asks for your password.
 
-1.2. The extension has no other purpose. It contains no ads, no analytics and no third-party code, and it does not load code from the network. Its source code is open and lives in this repository.
+1.2. The extension does one more thing: if you click its icon on Claude's identity-verification page (https://portal.anthropic.com/verify), its window offers to complete that verification for you — a service of the astrum.shop store — and, when you press «Пройти за меня» (Do it for me), opens the page for ordering that service on the store's website in a new tab. The extension has no other purpose. It contains no third-party ads, no analytics and no third-party code, and it does not load code from the network. Its source code is open and lives in this repository.
 
 ### 2. What the extension reads
 
-2.1. The extension works only on claude.ai, chatgpt.com, grok.com, higgsfield.ai and astrum.shop. On the service sites it reads only what relates to your sign-in:
+2.1. The extension works only on claude.ai, chatgpt.com, grok.com, higgsfield.ai and astrum.shop; the only exception is the address of the tab on which you clicked its icon (clause 2.5). On the service sites it reads only what relates to your sign-in:
 
 - whether you are signed in to the service in this browser;
 - the e-mail address and plan of the account — so that you can see which account's session you are about to pass. The e-mail is shown and kept only in masked form, for example alex•••@gmail.com;
@@ -97,7 +108,9 @@ ads or analytics.
 
 2.3. On the astrum.shop order page the extension learns which service's session the order is waiting for, and the order's number and title — to show them in its window.
 
-2.4. The extension has no access to other websites or to your browsing history. It does not read passwords, payment details, conversations or the contents of your accounts.
+2.4. The extension has no access to other websites or to your browsing history — except the address of the tab on which you clicked its icon (clause 2.5). It does not read passwords, payment details, conversations or the contents of your accounts.
+
+2.5. When you click the extension's icon, the browser gives it temporary access to the tab you clicked on (the «activeTab» permission; it shows no warning at install time). From that tab the extension reads only the address — to find out whether it is Claude's identity-verification page (portal.anthropic.com/verify). It does not read or change the page's title or contents and does not look at other tabs; if it is another page, the address is simply ignored. The browser revokes this access when you navigate to another site or close the tab.
 
 ### 3. When and where the session goes
 
@@ -109,11 +122,15 @@ ads or analytics.
 
 3.4. The extension sends nothing to any other website, service or person. The extension has no server of its own.
 
+3.5. The «Пройти за меня» (Do it for me) button opens the page for ordering that service on the store's website (https://astrum.shop/checkout?product=claude-identity-check&kyc_mode=portal) in a new tab — a plain link, just as if you opened it yourself. The address of your tab and any other data are not added to it. Nothing is opened until you press the button.
+
 ### 4. What the extension stores
 
 4.1. The extension does not store the session: it reads it at the moment you click and hands it over immediately.
 
 4.2. For no longer than one minute the browser's memory holds: whether you are signed in, the masked e-mail and the plan name — so that the extension window opens instantly. The extension writes nothing to disk and keeps no logs.
+
+4.3. The tab address is not stored: the window keeps it in memory while it is open and forgets it when it closes. It reaches no disk, no logs and no network.
 
 ### 5. What happens to the session in the order
 
@@ -129,7 +146,8 @@ ads or analytics.
 
 - cookies — to learn whether you are signed in and to read the Claude, Grok and Higgsfield session;
 - access to claude.ai, chatgpt.com, grok.com and higgsfield.ai — to learn the account e-mail and plan and to read the ChatGPT session;
-- access to astrum.shop and scripting — to connect the extension to your order page, including a tab that was already open when the extension was installed.
+- access to astrum.shop and scripting — to connect the extension to your order page, including a tab that was already open when the extension was installed;
+- activeTab — to learn the address of the tab on which you clicked the extension's icon and to show the window for Claude's identity-verification page. The browser grants this access only when you click and only for that tab; the extension does not read or change the contents of pages.
 
 ### 7. How to revoke access
 

@@ -206,3 +206,162 @@ test('почта под маской — как на странице заказ
   assert.equal(P.maskEmail(''), null)
   assert.equal(P.maskEmail(undefined), null)
 })
+
+// ───── Страница проверки личности Claude ─────
+//
+// Окно предлагает пройти проверку за человека, только если вкладка перед глазами — настоящая страница проверки. Адрес
+// сверяется РАЗОБРАННЫМ, а не началом строки: двойники ниже «начинаются правильно».
+const VERIFY = 'https://portal.anthropic.com/verify'
+// Знак «собака» в адресах-двойниках собран из частей: в открытом коде строка вида `имя@хост` считалась бы почтой.
+const AT = '@'
+
+test('страница проверки узнаётся по разобранному адресу: https, хост ровно portal.anthropic.com, путь /verify или /verify/…', () => {
+  for (const ok of [
+    VERIFY,
+    VERIFY + '/',
+    VERIFY + '/identity',
+    VERIFY + '/step/2?session=abc#top',
+    VERIFY + '?next=%2F',
+    // Порт по умолчанию браузер не пишет: тот же адрес.
+    'https://portal.anthropic.com:443/verify',
+    // Схему и хост браузер приводит к строчным.
+    'HTTPS://Portal.Anthropic.com/verify',
+  ]) {
+    assert.equal(P.isVerifyPage(ok), true, ok)
+  }
+})
+
+test('двойники и чужие адреса — не страница проверки: схема, хост, порт, логин, путь', () => {
+  const doubles = [
+    // схема
+    'http://portal.anthropic.com/verify',
+    'ftp://portal.anthropic.com/verify',
+    'view-source:' + VERIFY,
+    'blob:' + VERIFY,
+    'data:text/html,' + VERIFY,
+    'javascript:alert(1)',
+    'about:blank',
+    'chrome-extension://abcdefghijklmnopabcdefghijklmnop/verify',
+    // хост: чужие, похожие и вложенные
+    'https://portal.anthropic.com.evil.test/verify',
+    'https://evilportal.anthropic.com/verify',
+    'https://portal.anthropic.com.evil.test.example.org/verify',
+    'https://sub.portal.anthropic.com/verify',
+    'https://anthropic.com/verify',
+    'https://console.anthropic.com/verify',
+    'https://claude.ai/verify',
+    'https://portal-anthropic.com/verify',
+    'https://portal.anthropic.co/verify',
+    // точка в конце хоста — другое имя
+    'https://portal.anthropic.com./verify',
+    // буква кириллицы вместо латинской
+    'https://p\u043ertal.anthropic.com/verify',
+    // полноширинная косая черта вместо обычной
+    'https://portal.anthropic.com\uFF0Fverify',
+    // чужой порт
+    'https://portal.anthropic.com:8443/verify',
+    'https://portal.anthropic.com:80/verify',
+    // логин и пароль в адресе: настоящий хост — тот, что после знака «собака»
+    `https://portal.anthropic.com${AT}example.org/verify`,
+    `https://example.org${AT}portal.anthropic.com/verify`,
+    `https://user:pass${AT}portal.anthropic.com/verify`,
+    // пароль без логина — тоже логин в адресе
+    `https://:pass${AT}portal.anthropic.com/verify`,
+    `https://portal.anthropic.com:443${AT}example.org/verify`,
+    // обратный слеш: браузер читает его как «/», другие разборщики — нет
+    'https://portal.anthropic.com\\' + AT + 'example.org/verify',
+    'https://portal.anthropic.com\\verify',
+    'https://portal.anthropic.com/\\verify',
+    'https://example.org\\' + AT + 'portal.anthropic.com/verify',
+    // пробелы и управляющие знаки: браузер молча выбрасывает их из середины адреса
+    ' ' + VERIFY,
+    VERIFY + ' ',
+    'https://portal.anthropic.com/ver\tify',
+    'https://portal.anthropic.com/ver\nify',
+    'https://por\ntal.anthropic.com/verify',
+    VERIFY + '\u0000',
+    VERIFY + '\u0085',
+    // путь
+    'https://portal.anthropic.com',
+    'https://portal.anthropic.com/',
+    'https://portal.anthropic.com/verifyx',
+    'https://portal.anthropic.com/verify.html',
+    'https://portal.anthropic.com/verify;x=1',
+    'https://portal.anthropic.com/xverify',
+    'https://portal.anthropic.com/api/verify',
+    'https://portal.anthropic.com/VERIFY',
+    'https://portal.anthropic.com/Verify',
+    'https://portal.anthropic.com//verify',
+    'https://portal.anthropic.com/%76erify',
+    'https://portal.anthropic.com/verify%2Fx',
+    'https://portal.anthropic.com/?next=/verify',
+    'https://portal.anthropic.com/login#/verify',
+    // адрес страницы проверки внутри чужого адреса
+    'https://example.org/?u=' + encodeURIComponent(VERIFY),
+    'https://example.org/' + VERIFY,
+    // слишком длинная строка
+    VERIFY + '?' + 'a'.repeat(9000),
+    '',
+  ]
+  for (const url of doubles) assert.equal(P.isVerifyPage(url), false, JSON.stringify(url))
+  // Не строки — не адрес, что бы у них ни лежало внутри.
+  for (const value of [undefined, null, 42, true, {}, [VERIFY], { toString: () => VERIFY }, new URL(VERIFY)]) {
+    assert.equal(P.isVerifyPage(value), false, String(value))
+  }
+})
+
+test('вкладка перед глазами: только первая, и только номер и адрес — название и значок страницы не берём', () => {
+  const tab = { id: 7, url: VERIFY, title: 'Подтверждение личности', favIconUrl: 'https://example.org/i.ico', pendingUrl: 'https://example.org/next' }
+  assert.deepEqual(P.frontTabOf([tab]), { id: 7, url: VERIFY })
+  // Ответ с несколькими вкладками: смотрим первую, чужих адресов не читаем.
+  assert.deepEqual(P.frontTabOf([{ id: 1, url: 'https://example.org/' }, tab]), { id: 1, url: 'https://example.org/' })
+  // Адреса нет (права на вкладку нет) или он не строка — «адреса не видно».
+  assert.deepEqual(P.frontTabOf([{ id: 7 }]), { id: 7, url: null })
+  assert.deepEqual(P.frontTabOf([{ id: 7, url: 42 }]), { id: 7, url: null })
+  assert.deepEqual(P.frontTabOf([{ id: 'x', url: VERIFY }]), { id: null, url: VERIFY })
+  for (const none of [[], null, undefined, 'tabs', {}, [null], ['x']]) assert.deepEqual(P.frontTabOf(none), { id: null, url: null })
+})
+
+test('порядок окон: заказ перед глазами, страница проверки перед глазами, заказ в другой вкладке, список', () => {
+  const front = { tabId: 1, active: true, wants: 'claude', stage: 'need' }
+  const other = { tabId: 2, active: false, wants: 'claude', stage: 'need' }
+  // Заказ на вкладке перед глазами — пропуск, что бы ни говорил адрес.
+  assert.equal(P.pickWindow(VERIFY, front), 'pass')
+  assert.equal(P.pickWindow('https://astrum.shop/order/x', front), 'pass')
+  assert.equal(P.pickWindow(null, front), 'pass')
+  // Страница проверки перед глазами важнее заказа в соседней вкладке и списка.
+  assert.equal(P.pickWindow(VERIFY, other), 'verify')
+  assert.equal(P.pickWindow(VERIFY, null), 'verify')
+  assert.equal(P.pickWindow(VERIFY + '/identity?x=1', undefined), 'verify')
+  // Перед глазами другая страница: заказ в соседней вкладке — пропуск, иначе список.
+  assert.equal(P.pickWindow('https://example.org/', other), 'pass')
+  assert.equal(P.pickWindow('https://example.org/', null), 'list')
+  assert.equal(P.pickWindow(null, null), 'list')
+  assert.equal(P.pickWindow(undefined, undefined), 'list')
+  // Двойник страницы проверки окна не меняет.
+  assert.equal(P.pickWindow('https://portal.anthropic.com.evil.test/verify', null), 'list')
+  assert.equal(P.pickWindow('https://portal.anthropic.com.evil.test/verify', other), 'pass')
+})
+
+// «Пройти за меня» ведёт на оформление услуги на сайте магазина: ссылка одна, и вся её суть видна из адреса — наш сайт,
+// страница оформления, вид «на портале» выбран заранее. Ничего о вкладке, с которой пришли, в ней нет.
+test('«Пройти за меня»: ссылка одна, ведёт на оформление на нашем сайте и сразу на вид «на портале»', () => {
+  assert.equal(P.KYC_CHECKOUT_URL, 'https://astrum.shop/checkout?product=claude-identity-check&kyc_mode=portal')
+  const url = new URL(P.KYC_CHECKOUT_URL)
+  // Наш сайт и только он: схема, хост, порт, без логина и пароля; путь — страница оформления, якоря нет.
+  assert.equal(url.origin, SITE)
+  assert.deepEqual([url.protocol, url.hostname, url.port, url.username, url.password, url.pathname, url.hash], ['https:', 'astrum.shop', '', '', '', '/checkout', ''])
+  // Два параметра — товар и вид проверки; чужих нет: адрес вкладки, с которой пришли, в ссылку не попадает никогда.
+  assert.deepEqual([...url.searchParams.entries()].sort(), [['kyc_mode', 'portal'], ['product', 'claude-identity-check']])
+  assert.equal(P.KYC_CHECKOUT_URL.includes('anthropic'), false)
+  assert.equal(P.VERIFY_HOST + P.VERIFY_PATH, 'portal.anthropic.com/verify')
+})
+
+// Бот магазина — только вход к услуге, а не её продолжение: из окна расширения в него не ведёт ничто.
+test('ссылки на бота в общем языке расширения нет: ни имени константы, ни адреса среди значений', () => {
+  assert.equal('KYC_BOT_URL' in P, false)
+  const strings = Object.values(P).filter((value) => typeof value === 'string')
+  // Положительный контроль: ссылка на оформление среди строк есть — перебор смотрит туда же, куда она положена.
+  assert.ok(strings.includes(P.KYC_CHECKOUT_URL))
+  for (const value of strings) assert.equal(/t\.me|telegram|astrumshopbot/i.test(value), false, value)
+})

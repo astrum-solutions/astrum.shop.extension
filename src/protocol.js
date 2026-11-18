@@ -9,6 +9,9 @@
 //   • сервис — только из таблицы и только тот, который ждёт заказ на этой странице (`mayHandoff`);
 //   • `heard` — что это страница заказа, расширение решает САМО, по её адресу, а не со слов страницы.
 // Ослабить любое из четырёх — и любой скрипт на странице (реклама, метрика, чужая вставка) тихо заберёт вход.
+//
+// Здесь же — единственное, что окно узнаёт о ЧУЖОЙ вкладке: страница проверки личности Claude (`isVerifyPage`,
+// `frontTabOf`, `pickWindow`). Только адрес вкладки перед глазами и только в момент, когда нажали значок.
 ;(function (root) {
   'use strict'
 
@@ -180,6 +183,83 @@
     return signedIn ? 'ready' : 'off'
   }
 
+  // ───── Страница проверки личности Claude ─────
+  //
+  // Вторая вещь, которую умеет окно: если нажали значок на странице проверки личности Claude, оно предлагает пройти её
+  // за человека и по кнопке открывает оформление услуги на сайте магазина. Окну для этого нужен ТОЛЬКО адрес вкладки
+  // перед глазами.
+  // ⚠️⚠️ Права — одно: `activeTab`. Браузер даёт его на ту вкладку, где нажали значок, и только пока человек остаётся
+  // на этой странице; доступа к сайту Anthropic у расширения нет и быть не должно. Окно читает у вкладки только адрес:
+  // не хранит его, никуда не шлёт, содержимое страницы не читает и не меняет.
+
+  /** Страница проверки: `https://portal.anthropic.com/verify` и всё под ней (`/verify/…`). */
+  const VERIFY_HOST = 'portal.anthropic.com'
+  const VERIFY_PATH = '/verify'
+  /** Длиннее — не наш случай и не стоит разбора: настоящий адрес страницы проверки заведомо короче. */
+  const URL_MAX = 8192
+
+  /**
+   * Куда ведёт «Пройти за меня»: оформление услуги на сайте магазина. Человек уже на странице проверки, поэтому вид
+   * «на портале» выбран заранее (`kyc_mode=portal`); остальное — оплата и данные — на самом сайте. В адресе нет ни
+   * адреса вкладки, с которой пришли, ни чего-либо о человеке. Ссылка одна — здесь.
+   */
+  const KYC_CHECKOUT_URL = 'https://astrum.shop/checkout?product=claude-identity-check&kyc_mode=portal'
+
+  /**
+   * Адрес вкладки — страница проверки личности Claude?
+   *
+   * ⚠️⚠️ Сверяем РАЗОБРАННЫЙ адрес, а не начало строки: `https://portal.anthropic.com.evil.test/verify` и
+   * `https://evilportal.anthropic.com/verify` «начинаются правильно», как и адрес, где `portal.anthropic.com` стоит на
+   * месте логина перед чужим хостом, — он ведёт на другой сайт.
+   * Нужны все пять условий разом: схема `https`, хост ровно `portal.anthropic.com`, порт по умолчанию, в адресе нет
+   * пользователя и пароля, путь — `/verify` или `/verify/…` (`/verifyx` и `/verify.html` — не наша страница).
+   * Символы, по которым разбор у браузера и у других разборщиков расходится (обратный слеш — браузер читает его как «/»,
+   * пробелы и управляющие знаки — молча выбрасывает из середины адреса), — отказ ещё до разбора.
+   * Не строка или слишком длинная строка — тоже «нет». Окно в этом случае остаётся списком сервисов.
+   */
+  function isVerifyPage(url) {
+    if (typeof url !== 'string' || url.length === 0 || url.length > URL_MAX) return false
+    if (/[\\\x00-\x20\x7f-\x9f]/.test(url)) return false
+    let parsed
+    try {
+      parsed = new URL(url)
+    } catch {
+      return false
+    }
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname === VERIFY_HOST &&
+      parsed.port === '' &&
+      parsed.username === '' &&
+      parsed.password === '' &&
+      (parsed.pathname === VERIFY_PATH || parsed.pathname.startsWith(VERIFY_PATH + '/'))
+    )
+  }
+
+  /**
+   * Вкладка перед глазами — по ответу `tabs.query({ active: true, lastFocusedWindow: true })`: ТОЛЬКО первая и только её
+   * номер и адрес. Других вкладок окно не перебирает и чужих адресов не читает. Адрес — строка или `null`: без права на
+   * вкладку (расширение открыли не нажатием на значок, нет права `activeTab`) браузер его не отдаёт.
+   */
+  function frontTabOf(tabs) {
+    const tab = Array.isArray(tabs) ? tabs[0] : null
+    if (!tab || typeof tab !== 'object') return { id: null, url: null }
+    return { id: Number.isInteger(tab.id) ? tab.id : null, url: typeof tab.url === 'string' ? tab.url : null }
+  }
+
+  /**
+   * Какое окно показать: `'pass'` — пропуск заказа · `'verify'` — предложение на странице проверки Claude · `'list'` —
+   * список сервисов. `frontUrl` — адрес вкладки перед глазами, `picked` — ответ `pickOrder` (`active` у него — заказ на
+   * вкладке перед глазами).
+   * Порядок: заказ на вкладке перед глазами → страница проверки перед глазами → заказ в другой вкладке → список.
+   * ⚠️ Страница проверки перед глазами важнее заказа в соседней вкладке: человек смотрит на неё, а не на заказ.
+   */
+  function pickWindow(frontUrl, picked) {
+    if (picked && picked.active) return 'pass'
+    if (isVerifyPage(frontUrl)) return 'verify'
+    return picked ? 'pass' : 'list'
+  }
+
   /** Почта под маской — так же её маскирует сайт на странице заказа. */
   function maskEmail(email) {
     if (typeof email !== 'string' || !email) return null
@@ -222,6 +302,12 @@
     heard,
     pickOrder,
     passState,
+    VERIFY_HOST,
+    VERIFY_PATH,
+    KYC_CHECKOUT_URL,
+    isVerifyPage,
+    frontTabOf,
+    pickWindow,
     maskEmail,
     dig,
   }

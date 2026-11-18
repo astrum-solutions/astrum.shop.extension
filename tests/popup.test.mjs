@@ -30,3 +30,17 @@ test('кнопка строки одна на все случаи: у «Войт
   // Отклик на курсор — общий и не слабее вида: вид задан двумя классами, отклик — тегом, классом и :hover.
   assert.ok(rules.some((r) => r.selector === 'button.r:hover' && r.props.includes('background') && r.props.includes('box-shadow')))
 })
+
+// Окно одной высоты: Chrome подгоняет окно под содержимое, и без общего `min-height` оно прыгало бы при открытии
+// (сначала пустое, потом список или пропуск). Окно для страницы проверки личности Claude по высоте — как пропуск:
+// текст его карточек держится в одну и две строки (проверяет тест окна), а у блока кнопки только отступы.
+test('окно одной высоты: у .pop общий min-height, у блока кнопки страницы проверки — только отступы', () => {
+  const pop = readFileSync(join(SRC, 'popup.css'), 'utf8').match(/\.pop \{([^}]*)\}/)
+  assert.ok(pop, 'правило .pop не нашлось')
+  assert.match(pop[1], /min-height: 340px/)
+  const cta = rules.find((r) => r.selector === '.cta')
+  assert.ok(cta, 'правило .cta не нашлось')
+  assert.deepEqual(cta.props, ['padding'])
+  // Кнопка на странице проверки — та же белая, что «Передать сессию»: своего вида у неё нет.
+  assert.ok(readFileSync(join(SRC, 'popup.js'), 'utf8').includes('<button type="button" class="white" data-act="kyc">'))
+})

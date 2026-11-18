@@ -1,7 +1,7 @@
 # Расширение astrum.shop
 
 Передаёт сессию Claude, ChatGPT, Grok или Higgsfield в ваш заказ на [astrum.shop](https://astrum.shop) — одним нажатием, без
-поиска cookie в настройках браузера.
+поиска cookie в настройках браузера. А на странице проверки личности Claude предлагает пройти её за вас.
 
 [In English](#in-english) · [Что расширение видит](PRIVACY.md) · [Лицензия MIT](LICENSE)
 
@@ -30,14 +30,26 @@
 
 ![Список сервисов в окне расширения](store/screens/screen-4.png)
 
+### Страница проверки личности Claude
+
+Если нажать значок расширения на странице проверки личности Claude (`https://portal.anthropic.com/verify`), окно
+предлагает пройти эту проверку за вас — это услуга магазина astrum.shop. Кнопка «Пройти за меня» открывает в новой
+вкладке страницу оформления этой услуги на сайте магазина
+(`https://astrum.shop/checkout?product=claude-identity-check&kyc_mode=portal`). Больше ничего окно не делает: без вашего
+нажатия на кнопку ничего не открывается, а страницу проверки расширение не читает и не меняет — оно смотрит только адрес
+вкладки (см. «Доступы»).
+
+![Окно расширения на странице проверки личности Claude](store/screens/screen-6.png)
+
 ## Что расширение делает с данными
 
 - Сессия уходит **только по вашему нажатию** и только на страницу вашего заказа на astrum.shop. Сайт сам запросить её
   не может.
 - Расширение **ничего не хранит** и ничего не отправляет другим сайтам. Своего сервера у него нет.
 - Оно работает только на `claude.ai`, `chatgpt.com`, `grok.com`, `higgsfield.ai` и `astrum.shop`. Другие сайты, историю браузера и
-  пароли не видит.
-- В нём нет рекламы, счётчиков и кода, который загружается из сети.
+  пароли не видит. Единственное исключение — адрес вкладки, на которой вы нажали значок: он нужен, чтобы узнать страницу
+  проверки личности Claude, и не сохраняется и никуда не уходит.
+- В нём нет сторонней рекламы, счётчиков и кода, который загружается из сети.
 
 По пунктам — в [PRIVACY.md](PRIVACY.md).
 
@@ -45,23 +57,25 @@
 
 | Доступ | Зачем |
 | --- | --- |
+| `activeTab` | узнать адрес вкладки, на которой вы нажали значок, и показать окно для страницы проверки личности Claude. Браузер выдаёт этот доступ только по вашему нажатию и только на эту вкладку; содержимое страниц расширение не читает и не меняет |
 | `cookies` | узнать, вошли ли вы в сервис, и прочитать сессию Claude, Grok и Higgsfield |
 | сайты `claude.ai`, `chatgpt.com`, `grok.com`, `higgsfield.ai` | узнать почту и тариф аккаунта и прочитать сессию ChatGPT |
 | сайт `astrum.shop` и `scripting` | связать расширение со страницей вашего заказа, в том числе во вкладке, открытой до установки |
 
 ## Проверьте сами
 
-Весь код — в папке [`src/`](src): обычные скрипты без зависимостей и без сборщика, около полутора тысяч строк. В
+Весь код — в папке [`src/`](src): обычные скрипты без зависимостей и без сборщика, меньше двух тысяч строк. В
 магазин расширений попадают эти же файлы как есть.
 
-- Правила «кому и когда можно отдать сессию» — в одном файле, [`src/protocol.js`](src/protocol.js).
+- Правила «кому и когда можно отдать сессию» и узнавание страницы проверки личности Claude — в одном файле,
+  [`src/protocol.js`](src/protocol.js).
 - Какие сервисы и что у них читается — [`src/services.js`](src/services.js).
 - Тесты — `node --test tests/`: меньше секунды, браузер не нужен.
 - Собрать самому и сравнить с установленным из магазина — `node pack.mjs chrome`, результат в `dist/chrome`.
 
 ## Установка
 
-- **Из магазина Chrome** — ссылка появится здесь после проверки магазином.
+- **Из магазина Chrome** — [astrum.shop в Chrome Web Store](https://chromewebstore.google.com/detail/astrumshop/mkbglibcgjmogamkhpccipefpfjjjflj).
 - **Из исходников:** `node pack.mjs chrome`, затем откройте `chrome://extensions`, включите «Режим разработчика» и
   нажмите «Загрузить распакованное» → папка `dist/chrome`. Проверено в Chrome; в других браузерах на Chromium должно
   работать так же.
@@ -73,7 +87,7 @@
 | `node pack.mjs chrome` | папка `dist/chrome` — её можно подключить как распакованное расширение |
 | `node pack.mjs chrome --zip` | архив для Chrome Web Store; сначала прогоняются тесты, красные архив не дадут |
 | `node pack.mjs firefox --zip` | архив для каталога Firefox |
-| `node pack.mjs chrome --copy-only --zip` | версия без передачи в заказ: только «Скопировать» в буфер обмена |
+| `node pack.mjs chrome --copy-only --zip` | версия без передачи в заказ и без окна для страницы проверки: только «Скопировать» в буфер обмена |
 | `node pack.mjs chrome --dev` | сборка для разработки: работает и с локальным сайтом на `localhost:3000` |
 
 Нужен только Node.js 20 или новее. Номер версии — поле `version` в обоих `manifest.*.json`.
@@ -109,9 +123,14 @@ their own Claude, ChatGPT, Grok or Higgsfield account into their own order with 
 subscription they paid for on that account.
 
 - The session is passed **only when you click**, and only to your order page on astrum.shop. The site cannot request it.
+- If you click the icon on Claude's identity-verification page (`portal.anthropic.com/verify`), the window offers to
+  complete that verification for you — a service of the store — and a button opens the page for ordering that service
+  on the store's website. The extension only looks at the tab's address (the `activeTab` permission); it does not read
+  or change the page.
 - The extension **stores nothing** and sends nothing to any other site. It has no server of its own.
-- It works only on `claude.ai`, `chatgpt.com`, `grok.com`, `higgsfield.ai` and `astrum.shop`.
-- No ads, no analytics, no remote code.
+- It works only on `claude.ai`, `chatgpt.com`, `grok.com`, `higgsfield.ai` and `astrum.shop` — the one exception is the
+  address of the tab you clicked on.
+- No third-party ads, no analytics, no remote code.
 
 Details: [PRIVACY.md](PRIVACY.md#english-version). The code in [`src/`](src) is plain scripts with no dependencies and
 no bundler — the same files go to the extension store. Run the tests with `node --test tests/`.

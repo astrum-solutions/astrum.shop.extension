@@ -10,16 +10,25 @@ import { buildManifest, preflight } from '../pack.mjs'
 
 const require = createRequire(import.meta.url)
 const S = require('../src/services.js')
+const P = require('../src/protocol.js')
 
 const SITE = 'https://astrum.shop/*'
 const sources = readdirSync(SRC).filter((f) => f.endsWith('.js'))
 const code = (file) => readFileSync(join(SRC, file), 'utf8')
+/** Код без комментариев: построчных и блочных. */
+const bare = (file) => code(file).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/ .*$/gm, '')
 const hostOf = (pattern) => new URL(pattern.replace(/\/\*$/, '/')).hostname
 
 for (const target of ['chrome', 'firefox']) {
-  test(`${target}: доступы — cookie, сайты сервисов и наш сайт, ничего сверх`, () => {
+  test(`${target}: доступы — activeTab, cookie, сайты сервисов и наш сайт, ничего сверх`, () => {
     const manifest = manifestOf(target)
-    assert.deepEqual([...manifest.permissions].sort(), ['cookies', 'scripting'])
+    // `activeTab` — единственное право для страницы проверки личности Claude: браузер выдаёт его на вкладку, где нажали
+    // значок, без предупреждения при установке. Ни `tabs`, ни сайта Anthropic или Telegram в доступах нет и быть не должно.
+    assert.deepEqual([...manifest.permissions].sort(), ['activeTab', 'cookies', 'scripting'])
+    assert.equal(manifest.permissions.includes('tabs'), false)
+    assert.equal(manifest.optional_permissions, undefined)
+    assert.equal(manifest.optional_host_permissions, undefined)
+    assert.equal(manifest.host_permissions.some((h) => /anthropic|t\.me/.test(h)), false)
     // Сайты из таблицы сервисов и наш — ровно этот набор: лишний сайт — лишний доступ к чужим cookie.
     const wanted = new Set(['astrum.shop'])
     for (const id of S.ORDER) {
@@ -41,11 +50,13 @@ for (const target of ['chrome', 'firefox']) {
     assert.ok(dev.content_scripts[0].matches.includes('http://localhost:3000/*'))
   })
 
-  test(`${target}: «только Скопировать» — без скрипта страницы и без доступа к нашему сайту`, () => {
+  test(`${target}: «только Скопировать» — без скрипта страницы, без доступа к нашему сайту и без activeTab`, () => {
     const manifest = buildManifest(manifestOf(target), { copyOnly: true })
     assert.equal(manifest.content_scripts, undefined)
     assert.equal(manifest.host_permissions.includes(SITE), false)
+    // Запасная сборка — самый узкий набор прав: окна для страницы проверки в ней нет (адрес вкладки не виден).
     assert.deepEqual(manifest.permissions, ['cookies'])
+    assert.equal(manifest.permissions.includes('activeTab'), false)
     // Флаг разработки ей доступ к сайту не возвращает.
     assert.equal(JSON.stringify(buildManifest(manifestOf(target), { copyOnly: true, dev: true })).includes('localhost'), false)
   })
@@ -97,12 +108,34 @@ test('сессию не сохраняем: хранилищем расшире�
   for (const target of ['chrome', 'firefox']) assert.equal(manifestOf(target).permissions.includes('storage'), false)
 })
 
-test('адреса в коде — только сайты сервисов и наш', () => {
-  const allowed = new Set(['astrum.shop', 'claude.ai', 'chatgpt.com', 'auth.openai.com', 'grok.com', 'higgsfield.ai'])
+test('адреса в коде — только сайты сервисов, наш и страница проверки личности Claude', () => {
+  const allowed = new Set(['astrum.shop', 'claude.ai', 'chatgpt.com', 'auth.openai.com', 'grok.com', 'higgsfield.ai', 'portal.anthropic.com'])
   for (const file of sources) {
-    const urls = code(file).replace(/\/\/ .*$/gm, '').match(/https?:\/\/[a-z0-9.-]+/gi) || []
+    const urls = bare(file).match(/https?:\/\/[a-z0-9.-]+/gi) || []
     for (const url of urls) assert.ok(allowed.has(new URL(url).hostname), `${file}: ${url}`)
   }
+})
+
+test('страница проверки Claude и страница оформления названы в коде один раз — в protocol.js, остальной код берёт их оттуда', () => {
+  for (const file of sources) {
+    const named = /portal\.anthropic\.com|\/checkout|claude-identity-check|kyc_mode/.test(bare(file))
+    assert.equal(named, file === 'protocol.js', `${file}: ${named ? 'называет' : 'не называет'} страницу проверки или оформления`)
+  }
+})
+
+// Бот магазина — только вход к услуге: из окна расширения, из его описаний и из его политики на него не ведёт ничто.
+// Адрес бота и его имя не называются нигде (общее слово «Telegram-бот магазина» в строке «Вопросы» политики — это связь с
+// магазином, а не ссылка, и оно было задолго до окна проверки).
+test('ссылок на бота магазина в расширении нет: ни в коде, ни в политике, ни в карточке, ни в README', () => {
+  const docs = { 'PRIVACY.md': readFileSync(join(ROOT, 'PRIVACY.md'), 'utf8'), 'README.md': readFileSync(join(ROOT, 'README.md'), 'utf8'), 'store/listing.md': readFileSync(join(ROOT, 'store', 'listing.md'), 'utf8') }
+  const texts = { ...Object.fromEntries(sources.map((file) => [`src/${file}`, code(file)])), ...docs }
+  // Положительный контроль: в тех же текстах адрес страницы оформления есть — перебор смотрит туда, где ссылки лежат.
+  assert.ok(texts['src/protocol.js'].includes(P.KYC_CHECKOUT_URL))
+  for (const [where, text] of Object.entries(texts)) {
+    assert.equal(/t\.me\b|astrumshopbot|start=kyc/i.test(text), false, `${where}: ссылка на бота магазина`)
+  }
+  // Окно не предлагает бота и словом: «Telegram», «в боте» и «бот» как слово — в коде окна не встречаются.
+  assert.equal(/telegram|(?<![а-яё])бот(?:а|е|у|ом|ы)?(?![а-яё])/i.test(bare('popup.js')), false, 'popup.js: окно говорит про бота')
 })
 
 test('у каждого сервиса названо, где сессия и куда вести «Войти»', () => {
@@ -162,4 +195,113 @@ test('PRIVACY.md называет все сайты, доступы и серв�
   for (const file of sources) assert.equal(/\bstorage\b/.test(code(file).replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '')), false, `${file}: расширение обратилось к хранилищу`)
   // Открытый код: адрес репозитория в манифесте — тот, куда ведёт окно расширения.
   assert.match(manifest.homepage_url, /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/)
+})
+
+// ───── Окно для страницы проверки личности Claude: что расширение видит у чужой вкладки ─────
+//
+// Право на неё — `activeTab` (адрес вкладки, на которой нажали значок). Всё, что расширение делает с адресом, заявлено в
+// трёх местах: `PRIVACY.md`, карточка магазина (`store/listing.md`) и окно «Как это устроено» (`popup.js`). Магазин
+// сверяет заявленное с поведением; расхождение — нарушение.
+test('адрес вкладки и право activeTab заявлены одинаково: PRIVACY.md (оба языка), карточка магазина, окно «Как это устроено»', () => {
+  const privacy = readFileSync(join(ROOT, 'PRIVACY.md'), 'utf8')
+  const cut = privacy.indexOf('## English version')
+  const ru = privacy.slice(0, cut)
+  const en = privacy.slice(cut)
+  const listing = readFileSync(join(ROOT, 'store', 'listing.md'), 'utf8')
+  const popup = code('popup.js')
+  const manifest = manifestOf('chrome')
+
+  // Право названо везде, и оно в манифесте.
+  assert.ok(manifest.permissions.includes('activeTab'))
+  for (const [where, text] of Object.entries({ ru, en, listing })) assert.ok(text.includes('activeTab'), `${where}: право activeTab не названо`)
+  // Что читает: адрес вкладки — и не больше.
+  assert.match(ru, /адрес вкладки/)
+  assert.match(en, /address of the tab/)
+  assert.match(listing, /address \(tab\.url\)/)
+  assert.ok(popup.includes('адрес вкладки'), 'окно «Как это устроено» не называет адрес вкладки')
+  // Чего не делает: не хранит, не шлёт, содержимое не читает и не меняет — в политике на обоих языках и в карточке.
+  assert.match(ru, /Адрес вкладки не сохраняется/)
+  assert.match(ru, /Название и содержимое страницы оно не читает и не меняет/)
+  assert.match(en, /The tab address is not stored/)
+  assert.match(en, /does not read or change the page's title or contents/)
+  assert.match(listing, /The address is not stored and is not sent anywhere/)
+  assert.match(popup, /не сохраняется/)
+  // Страница проверки и страница оформления названы теми же адресами, что в коде (`protocol.js` — единственное место, где
+  // они заданы): тем адресом, который открывает кнопка, целиком.
+  const verifyAddress = P.VERIFY_HOST + P.VERIFY_PATH
+  for (const [where, text] of Object.entries({ ru, en, listing })) {
+    assert.ok(text.includes(verifyAddress), `${where}: страница проверки не названа`)
+    assert.ok(text.includes(P.KYC_CHECKOUT_URL), `${where}: страница оформления не названа`)
+  }
+  // Раздел «Доступы» политики и обоснование права в карточке — отдельно: упоминание в другом месте их не заменяет.
+  const between = (text, from, to) => text.slice(text.search(from), text.search(to))
+  assert.ok(between(ru, /^### 6\./m, /^### 7\./m).includes('activeTab'), 'политика (ru): в разделе «Доступы» нет activeTab')
+  assert.ok(between(en, /^### 6\./m, /^### 7\./m).includes('activeTab'), 'политика (en): в разделе «Permissions» нет activeTab')
+  assert.ok(between(ru, /^### 2\./m, /^### 3\./m).includes('activeTab'), 'политика (ru): в разделе «Что видит» нет activeTab')
+  assert.ok(between(en, /^### 2\./m, /^### 3\./m).includes('activeTab'), 'политика (en): в разделе «What the extension reads» нет activeTab')
+  // «Как это устроено»: четвёртая карточка называет адрес вкладки (а список сервисов — в подписи внизу).
+  assert.ok(between(popup, /const HOW = \[/, /function howView/).includes('адрес вкладки'), 'окно «Как это устроено»: нет адреса вкладки')
+  // Каждое право и каждый сайт манифеста названы и в карточке (прежде сверялась только политика), а у права есть своё обоснование.
+  for (const permission of manifest.permissions) assert.ok(listing.includes(`### Обоснование доступа \`${permission}\``), `карточка: нет обоснования права ${permission}`)
+  for (const host of manifest.host_permissions.map(hostOf)) assert.ok(listing.includes(host), `карточка: сайт ${host} не назван`)
+})
+
+test('оба манифеста — одна версия и одно описание; описание помещается в 132 знака и называет обе вещи, что делает расширение', () => {
+  const chrome = manifestOf('chrome')
+  const firefox = manifestOf('firefox')
+  assert.equal(firefox.version, chrome.version)
+  assert.match(chrome.version, /^\d+\.\d+\.\d+$/)
+  assert.equal(firefox.description, chrome.description)
+  assert.ok(chrome.description.length <= 132, `описание ${chrome.description.length} знаков`)
+  assert.match(chrome.description, /сессию/)
+  assert.match(chrome.description, /проверку личности Claude/)
+  // Краткое описание карточки — из манифеста.
+  assert.ok(readFileSync(join(ROOT, 'store', 'listing.md'), 'utf8').includes(chrome.description), 'в карточке не то краткое описание')
+})
+
+test('у чужой вкладки расширение читает только адрес: два запроса к вкладкам, скрипты — только на нашем сайте', () => {
+  const all = sources.map((file) => [file, bare(file)])
+  // Окно спрашивает вкладки ровно двумя запросами: открытые вкладки нашего сайта и одну вкладку перед глазами.
+  const asked = [...bare('popup.js').matchAll(/tabs\.query\(([^)]*)\)/g)].map((m) => m[1].replace(/\s+/g, ' ').trim())
+  assert.deepEqual(asked.sort(), ['{ active: true, lastFocusedWindow: true }', '{ url: MATCHES }'].sort())
+  // Фон и скрипт страницы вкладок других сайтов не перебирают: единственный запрос — только наш сайт.
+  for (const file of ['background.js', 'content.js', 'router.js', 'reader.js']) {
+    const queries = [...bare(file).matchAll(/tabs\.query\(([^)]*)\)/g)].map((m) => m[1].replace(/\s+/g, ' ').trim())
+    assert.ok(queries.every((q) => q === '{ url: MATCHES }'), `${file}: ${queries}`)
+  }
+  // Какие методы вкладок и окон вообще используются — закрытый список; остального (снимок вкладки, история, перехват
+  // сети, перебор окон) нет.
+  const used = (api, files = all) => new Set(files.flatMap(([, text]) => [...text.matchAll(new RegExp(`\\b(?:api|chrome|browser)\\.${api}\\.(\\w+)`, 'g'))].map((m) => m[1])))
+  assert.deepEqual([...used('tabs')].sort(), ['create', 'query', 'sendMessage', 'update'])
+  assert.deepEqual([...used('windows')].sort(), ['update'])
+  // `scripting` — только у фона, только `executeScript`, только файлами самого расширения и только в вкладки нашего сайта.
+  assert.deepEqual([...used('scripting')], ['executeScript'])
+  for (const [file, text] of all) assert.equal(/\bscripting\./.test(text), file === 'background.js', `${file}: scripting`)
+  const background = bare('background.js')
+  assert.match(background, /for \(const tab of tabs\)[\s\S]{0,200}scripting\.executeScript\(\{ target: \{ tabId: tab\.id \}, files: CONTENT_FILES \}\)/)
+  assert.match(background, /const tabs = await siteTabs\(\)/)
+  // Название страницы, значок и «адрес в ожидании» у вкладок не читаются нигде, историю и перехват сети расширение не трогает.
+  for (const [file, text] of all) {
+    assert.equal(/favIconUrl|pendingUrl|captureVisibleTab|webNavigation|webRequest|\bhistory\./.test(text), false, `${file}: лишнее у вкладки`)
+  }
+})
+
+test('окно открывает оформление на сайте только по нажатию и без адреса вкладки; адрес вкладки идёт одним путём — через protocol.js', () => {
+  const popup = bare('popup.js')
+  // «Пройти за меня» ведёт на ссылку из protocol.js — своей у окна нет.
+  assert.match(popup, /kyc\(\) \{\s*api\.tabs\.create\(\{ url: P\.KYC_CHECKOUT_URL \}\)\s*window\.close\(\)\s*\}/)
+  // Ссылка — на наш сайт из манифеста: тот же адрес, на котором работает скрипт страницы (а не любой другой).
+  for (const target of ['chrome', 'firefox']) {
+    assert.ok(manifestOf(target).content_scripts[0].matches.includes(new URL(P.KYC_CHECKOUT_URL).origin + '/*'), `${target}: ссылка ведёт не на наш сайт`)
+  }
+  // Ответ браузера о вкладке перед глазами сразу уходит в `frontTabOf` (оставляет номер и адрес, остальное — название,
+  // значок — выбрасывает), а какое окно показать, решает одна `pickWindow`: ни разбора адреса, ни порядка окон в окне нет.
+  assert.match(popup, /return P\.frontTabOf\(await api\.tabs\.query\(\{ active: true, lastFocusedWindow: true \}\)\)/)
+  assert.match(popup, /P\.pickWindow\(VERIFY_ON \? \(await front\)\.url : null, pick\)/)
+  assert.equal(/isVerifyPage|new URL\(/.test(popup), false, 'окно разбирает адрес само, мимо protocol.js')
+  // Адрес вкладки (`.url` ответа) читается ровно в одном месте — там, где выбирается окно.
+  assert.equal([...popup.matchAll(/\(await front\)\.url/g)].length, 1)
+  assert.equal(/\bmodel\.\w*(?:url|from|front)\w*/i.test(popup), false, 'адрес вкладки лежит в состоянии окна')
+  // Само окно ничего не открывает при показе: `tabs.create` — только внутри действий по нажатию.
+  assert.equal([...popup.matchAll(/tabs\.create\(/g)].length, 5, 'сайт, «Мои заказы», открытый код, оформление услуги, вход в сервис — и всё')
 })

@@ -5,8 +5,9 @@
 //    «распакованной».
 //    ⚠️ В магазин — только сборка БЕЗ `--dev`: лишний адрес в доступах — лишний вопрос модерации.
 //  • `--copy-only` — запасная версия без передачи: расширение только копирует сессию в буфер. Скрипта страницы,
-//    доступа к astrum.shop и права `scripting` в ней нет совсем (на случай, если магазин расширений не пропустит
-//    версию с передачей).
+//    доступа к astrum.shop и прав `scripting` и `activeTab` в ней нет совсем (на случай, если магазин расширений не
+//    пропустит версию с передачей). Окно для страницы проверки личности Claude в ней не показывается: без `activeTab`
+//    адрес вкладки не виден, и окно остаётся списком сервисов.
 //  • `--zip` — архив для загрузки в магазин. ⚠️ Сначала прогоняются тесты (`tests/`): красные — архива нет. Сторож
 //    стоит здесь, на единственном пути в магазин.
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -24,7 +25,7 @@ export function buildManifest(source, { dev = false, copyOnly = false } = {}) {
   const manifest = JSON.parse(JSON.stringify(source))
   if (copyOnly) {
     delete manifest.content_scripts
-    manifest.permissions = manifest.permissions.filter((p) => p !== 'scripting')
+    manifest.permissions = manifest.permissions.filter((p) => p !== 'scripting' && p !== 'activeTab')
     manifest.host_permissions = manifest.host_permissions.filter((h) => h !== SITE)
     return manifest
   }

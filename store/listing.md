@@ -5,7 +5,8 @@
 ⚠️ Магазин сверяет три вещи: что написано здесь (и в кабинете), что написано в [PRIVACY.md](../PRIVACY.md) и что
 расширение делает на самом деле. Расхождение магазин считает нарушением своих правил о данных. Поменялось расширение —
 новый сервис, новый доступ, что-то стало храниться или уходить иначе — правятся этот файл, `PRIVACY.md` и ответы в
-кабинете, одним заходом. Что `PRIVACY.md` называет все сайты и доступы манифеста, сторожит `tests/build.test.mjs`.
+кабинете, одним заходом. Что `PRIVACY.md` и эта карточка называют все сайты и доступы манифеста, а также адрес вкладки (право `activeTab`),
+сторожит `tests/build.test.mjs`.
 
 Архив для магазина: `node pack.mjs chrome --zip` → `dist/chrome-<версия>.zip` (сначала прогоняются тесты).
 
@@ -16,11 +17,11 @@
 | Поле | Что вписать |
 | --- | --- |
 | Название | из манифеста: `astrum.shop` |
-| Краткое описание | из манифеста: «Передаёт сессию Claude, ChatGPT, Grok или Higgsfield в ваш заказ на astrum.shop — только по вашему нажатию.» |
+| Краткое описание | из манифеста: «Передаёт сессию Claude, ChatGPT, Grok, Higgsfield в заказ astrum.shop по нажатию; предлагает пройти проверку личности Claude за вас.» |
 | Язык | русский |
 | Категория | Инструменты (Tools) |
 | Значок 128×128 | из архива (`icons/icon-128.png`) |
-| Снимки 1280×800 | `screens/screen-1.png` … `screen-5.png`, в этом порядке |
+| Снимки 1280×800 | `screens/screen-1.png` … `screen-6.png`, в этом порядке |
 | Малая промо-плитка 440×280 | `screens/promo-440x280.png` |
 | Большая промо-плитка 1400×560 (по желанию) | `screens/promo-1400x560.png` |
 | Проморолик | не нужен |
@@ -31,7 +32,7 @@
 ### Подробное описание
 
 ```text
-Расширение магазина astrum.shop передаёт сессию Claude, ChatGPT, Grok или Higgsfield в ваш заказ на сайте astrum.shop — одним нажатием, без поиска cookie в настройках браузера.
+Расширение магазина astrum.shop передаёт сессию Claude, ChatGPT, Grok или Higgsfield в ваш заказ на сайте astrum.shop — одним нажатием, без поиска cookie в настройках браузера. А на странице проверки личности Claude предлагает пройти эту проверку за вас.
 
 ДЛЯ ЧЕГО
 Вы купили на astrum.shop подписку на нейросеть с активацией на вашем аккаунте. Чтобы её включить, магазину нужна сессия — уже выполненный вход в сервис. Пароль при этом не нужен, и расширение его не видит.
@@ -44,11 +45,14 @@
 
 В окне расширения видно, в какие сервисы вы вошли, под какой почтой и на каком тарифе. Кнопка «Скопировать» кладёт сессию в буфер обмена — если нужно вставить её вручную.
 
+ПРОВЕРКА ЛИЧНОСТИ CLAUDE
+Если Claude просит пройти проверку личности и вы нажали значок расширения на странице https://portal.anthropic.com/verify, окно предлагает пройти её за вас — это услуга магазина astrum.shop. Кнопка «Пройти за меня» открывает в новой вкладке страницу оформления этой услуги на сайте магазина. Расширение смотрит только адрес вкладки, на которой вы нажали значок: содержимое страницы оно не читает и не меняет, адрес не сохраняет и никуда не отправляет. Без вашего нажатия на кнопку ничего не открывается.
+
 ЧТО РАСШИРЕНИЕ ДЕЛАЕТ С ДАННЫМИ
 • Сессия уходит только по вашему нажатию и только в ваш заказ на astrum.shop.
 • Расширение ничего не хранит и ничего не отправляет другим сайтам. Своего сервера у него нет.
-• Оно работает только на сайтах claude.ai, chatgpt.com, grok.com, higgsfield.ai и astrum.shop. Другие сайты, историю браузера и пароли не видит.
-• В нём нет рекламы и счётчиков.
+• Оно работает только на сайтах claude.ai, chatgpt.com, grok.com, higgsfield.ai и astrum.shop. Другие сайты, историю браузера и пароли не видит; единственное исключение — адрес вкладки, на которой вы нажали значок.
+• В нём нет сторонней рекламы и счётчиков.
 • Сессия нужна только чтобы включить оплаченную подписку; после активации она удаляется.
 
 Код расширения открыт: https://github.com/astrum-solutions/astrum.shop.extension
@@ -57,7 +61,7 @@
 Расширение — часть магазина astrum.shop. Оно не является продуктом Anthropic, OpenAI или xAI и не связано с ними.
 
 IN ENGLISH
-The astrum.shop extension lets a customer of the astrum.shop store pass the sign-in session of their own Claude, ChatGPT, Grok or Higgsfield account into their own order on astrum.shop with one click, so the store can activate the subscription they paid for. The session is passed only when you click, only to your order page; the extension stores nothing and has no server of its own. Open source: https://github.com/astrum-solutions/astrum.shop.extension
+The astrum.shop extension lets a customer of the astrum.shop store pass the sign-in session of their own Claude, ChatGPT, Grok or Higgsfield account into their own order on astrum.shop with one click, so the store can activate the subscription they paid for. The session is passed only when you click, only to your order page; the extension stores nothing and has no server of its own. If you click its icon on Claude's identity-verification page (https://portal.anthropic.com/verify), its window also offers the store's service of completing that verification for you; a button opens the page for ordering that service on the store's website. For that it reads only the address of the tab you clicked on — not the page itself. Open source: https://github.com/astrum-solutions/astrum.shop.extension
 ```
 
 ### Снимки
@@ -72,8 +76,10 @@ The astrum.shop extension lets a customer of the astrum.shop store pass the sign
 | `screen-3.png` | Остаётся нажать «Включить» | страница заказа после передачи |
 | `screen-4.png` | Видно, чей аккаунт передаёте | список сервисов: почта под маской, тариф, «Скопировать», «Войти» |
 | `screen-5.png` | Как это устроено — на одном экране | окно «Как это устроено» |
+| `screen-6.png` | Пройдём проверку Claude за вас | окно на странице проверки личности Claude: «Пройти за меня» |
 
-Меняется окно расширения или шаг на странице заказа — снимки переснять: магазин ждёт на них настоящий вид.
+Меняется окно расширения или шаг на странице заказа — снимки переснять: магазин ждёт на них настоящий вид. (В версии 1.2.0
+пересняты 4 и 5 — в них изменились подпись под списком и карточка «Видит …» — и добавлен 6.)
 
 ---
 
@@ -84,7 +90,13 @@ The astrum.shop extension lets a customer of the astrum.shop store pass the sign
 ### Единственное назначение (Single purpose)
 
 ```text
-The extension lets a customer of the astrum.shop store pass the sign-in session of their own Claude, ChatGPT, Grok or Higgsfield account into their own order on astrum.shop with one click. The store uses the session only to activate the subscription the customer has paid for on that account. Nothing is read from other sites, nothing is stored, and the session is passed only when the user clicks «Передать сессию» (Pass the session) or «Скопировать» (Copy). The source code is open: https://github.com/astrum-solutions/astrum.shop.extension
+The extension is a companion for customers of the astrum.shop store, which activates AI subscriptions (Claude, ChatGPT, Grok, Higgsfield) on the customer's own account. It does two things, both only on the user's click. 1) It passes the sign-in session of the customer's own account into their own order on astrum.shop; the store uses the session only to activate the subscription the customer has paid for. 2) On Claude's identity-verification page (https://portal.anthropic.com/verify) its window offers the store's service of completing that verification for the customer, with a button that opens the page for ordering that service on the store's website in a new tab. Apart from the sign-in data of those four services, nothing is read from the content of any site, nothing is stored, and the extension sends nothing to any server: the session goes only to the user's own order page and only when the user clicks «Передать сессию» (Pass the session) or «Скопировать» (Copy), and that page is opened only when the user clicks «Пройти за меня» (Do it for me). The source code is open: https://github.com/astrum-solutions/astrum.shop.extension
+```
+
+### Обоснование доступа `activeTab`
+
+```text
+Used only when the user clicks the extension's toolbar icon. The popup reads the address (tab.url) of the tab it was opened on — and nothing else about that tab: not the title, not the page contents, and no other tabs — to find out whether it is Claude's identity-verification page (https://portal.anthropic.com/verify). If it is, the popup offers the store's service of completing that verification and a button that opens the page for ordering that service on the store's website in a new tab; for any other page the address is ignored. The address is not stored and is not sent anywhere. activeTab is used instead of a host permission for portal.anthropic.com, so the extension has no standing access to that site. activeTab is never used to inject scripts: the only chrome.scripting call is the one described below, and it targets astrum.shop tabs only.
 ```
 
 ### Обоснование доступа `cookies`
@@ -111,13 +123,16 @@ claude.ai, chatgpt.com, grok.com and higgsfield.ai are the four services whose s
 
 ### Какие данные обрабатывает расширение (Data usage)
 
-Отмечены два пункта:
+Отмечены три пункта:
 
 - **Personally identifiable information** — адрес почты аккаунта (показывается в окне под маской);
-- **Authentication information** — сессия сервиса (уходит в заказ по нажатию).
+- **Authentication information** — сессия сервиса (уходит в заказ по нажатию);
+- **Web history** — адрес вкладки, на которой нажали значок (читается в момент нажатия, чтобы узнать страницу проверки
+  личности Claude; не сохраняется и не передаётся). Правила магазина относят к данным о посещениях и адреса, с
+  которыми браузер имеет дело, и требуют раскрывать их, даже если они обрабатываются только на устройстве; в кабинете
+  пункт может называться иначе («web browsing activity») — смысл тот же.
 
-Не отмечены: Health, Financial and payment, Personal communications, Location, Web history, User activity, Website
-content.
+Не отмечены: Health, Financial and payment, Personal communications, Location, User activity, Website content.
 
 Три подтверждения отмечены все: данные не продаются и не передаются третьим лицам вне разрешённых случаев; не
 используются для целей, не связанных с единственным назначением; не используются для оценки платёжеспособности.
@@ -145,6 +160,8 @@ https://github.com/astrum-solutions/astrum.shop.extension/blob/main/PRIVACY.md
 ```text
 Without an order: click the extension icon. The popup lists Claude, ChatGPT, Grok and Higgsfield and shows whether you are signed in to each of them in this browser. For a signed-in service «Скопировать» (Copy) puts the session on the clipboard; for the others «Войти» (Sign in) opens the service's sign-in page.
 
+On Claude's identity-verification page (version 1.2.0 and later): open https://portal.anthropic.com/verify in a tab and click the extension icon. The popup shows «Claude просит проверку личности» with the button «Пройти за меня» (Do it for me), which opens https://astrum.shop/checkout?product=claude-identity-check&kyc_mode=portal in a new tab. The window appears only for that exact address (portal.anthropic.com, path /verify or /verify/…); on any other page the popup is the list above. The extension reads only the address of the tab you clicked on (the activeTab permission) and nothing happens until you press the button.
+
 With an order (a demo order, nothing is charged): <ссылка>. Sign in to claude.ai in the same browser, open the link and click «Передать сессию Claude» (Pass the Claude session). The session is placed into the order form and the tile shows the masked account e-mail. You do not need to press «Включить» (Activate).
 ```
 
@@ -155,6 +172,15 @@ With an order (a demo order, nothing is charged): <ссылка>. Sign in to cla
 1. `PRIVACY.md` и этот файл соответствуют тому, что расширение делает сейчас.
 2. Архив собран командой `node pack.mjs chrome --zip` (тесты зелёные), номер версии новый.
 3. Снимки соответствуют тому, как расширение выглядит сейчас.
+
+### Что нового в 1.2.0 и что поменять в кабинете
+
+Новое: на странице проверки личности Claude окно предлагает пройти её за вас и по кнопке открывает страницу оформления
+услуги на сайте магазина. Новое право — `activeTab` (адрес вкладки, на которой нажали значок): предупреждения при установке оно не
+вызывает, поэтому браузер не должен отключать расширение у тех, кто уже поставил, — но проверку магазин проведёт заново.
+В кабинете заново вписать: краткое описание (из манифеста), «единственное назначение», обоснование `activeTab`, виды
+данных (добавлен Web history), снимок 6, инструкции для проверяющих; политика — обновлённый `PRIVACY.md` (в ней
+изменились п. 1.2, 2.1, 2.4, 2.5, 3.5, 4.3 и 6.1).
 
 Если магазин не пропустит версию с передачей — запасная сборка `node pack.mjs chrome --copy-only --zip` (только
 «Скопировать»): у неё нет скрипта страницы и доступа к astrum.shop; описание и `PRIVACY.md` под неё сокращаются.
