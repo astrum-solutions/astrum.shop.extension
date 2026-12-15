@@ -145,6 +145,30 @@ test('сборка «только Скопировать»: странице —
   assert.deepEqual(await router.handle({ type: 'session', service: 'grok' }, ourPopup), { ok: true, value: 'SECRET-grok' })
 })
 
+// ⚠️⚠️ У Gemini нет «Скопировать». Окну сессия нужна только для буфера обмена (в форму заказа её кладёт скрипт страницы),
+// а в буфер лёг бы весь вход в Google, вставить который некуда. Фон не отдаёт окну такую сессию даже по просьбе в обход
+// кнопки; странице заказа — как у всех.
+// Тест краснеет, если убрать `canCopy` из ветки `session` (окно получает SECRET-gemini) или отказывать и странице
+// (передача Gemini в заказ перестаёт работать).
+test('Gemini: своему окну сессию для буфера не отдаём, странице заказа — как у остальных', async () => {
+  const { router, asked } = make()
+  assert.deepEqual(await router.handle({ type: 'session', service: 'gemini' }, ourPopup), { ok: false, code: 'not_copyable' })
+  // Чтение у сервиса даже не начиналось.
+  assert.deepEqual(asked, [])
+  // Положительный контроль: окну сессию другого сервиса — отдаём, тест смотрит не в пустоту.
+  assert.deepEqual(await router.handle({ type: 'session', service: 'claude' }, ourPopup), { ok: true, value: 'SECRET-claude' })
+  // Странице заказа — Gemini, как всем: передача в заказ — единственный путь этой сессии.
+  assert.deepEqual(await router.handle({ type: 'session', service: 'gemini' }, ourTab()), { ok: true, value: 'SECRET-gemini' })
+  assert.deepEqual(asked, [['session', 'claude'], ['session', 'gemini']])
+})
+
+test('сборка «только Скопировать»: Gemini не копируется и там — окну отказ, а странице тишина, как у всех', async () => {
+  const { router, asked } = make({ origins: [] })
+  assert.deepEqual(await router.handle({ type: 'session', service: 'gemini' }, ourPopup), { ok: false, code: 'not_copyable' })
+  assert.equal(await router.handle({ type: 'session', service: 'gemini' }, ourTab()), undefined)
+  assert.deepEqual(asked, [])
+})
+
 test('разогрев перед нажатием: фон будит связь с сервисом и не отдаёт ничего, кроме «принято»', async () => {
   const { router, asked } = make()
   assert.deepEqual(await router.handle({ type: 'warm', service: 'chatgpt' }, ourTab()), { ok: true })

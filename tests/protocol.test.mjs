@@ -50,6 +50,8 @@ const clickOn = (service, trusted = true) => ({
 test('передачу запускает только настоящее нажатие человека на кнопку передачи', () => {
   assert.equal(P.handoffTarget(clickOn('claude')), 'claude')
   assert.equal(P.handoffTarget(clickOn('grok')), 'grok')
+  // Gemini — равноправный сервис: кнопка передачи на нашей странице заказа запускает отдачу его сессии.
+  assert.equal(P.handoffTarget(clickOn('gemini')), 'gemini')
   // Нажатие, созданное скриптом страницы: `isTrusted` у него нет — сессию не отдаём.
   assert.equal(P.handoffTarget(clickOn('claude', false)), null)
   assert.equal(P.handoffTarget({ target: clickOn('claude').target }), null)

@@ -17,6 +17,9 @@
   /** Сколько помним почту под маской, тариф и «вошёл / не вошёл». Вошли или вышли — фон зовёт `forget` раньше срока. */
   const ACCOUNT_TTL_MS = 60 * 1000
 
+  /** Сколько ждём страницу аккаунта Google: дольше — «не ответила» (человек видит «не получилось», а не вечное «Читаем…»). */
+  const PAGE_TIMEOUT_MS = 12 * 1000
+
   const OUT = { state: 'out' }
   const UNKNOWN = { state: 'unknown' }
   /** Об аккаунте ничего не узнали. */
@@ -26,6 +29,9 @@
     const cookies = deps.cookies
     const fetchFn = deps.fetch
     const now = deps.now || Date.now
+    /** Версия расширения — она едет в пакет Gemini (`exporter_version`); окну, которое сессию не собирает, не нужна. */
+    const version = typeof deps.version === 'string' ? deps.version : ''
+    const pageTimeoutMs = Number.isFinite(deps.pageTimeoutMs) ? deps.pageTimeoutMs : PAGE_TIMEOUT_MS
     /** service → { at, account, plan } — только почта под маской и название тарифа. */
     const accounts = new Map()
     /** service → { at, signedIn } — только у сервиса со СТРАНИЦЕЙ сессии (у cookie чтение и так мгновенное). */
@@ -47,6 +53,48 @@
     }
 
     /**
+     * Страница аккаунта Google (`myaccount.google.com/?authuser=0`, отдаёт HTML): `{ text }` — прочитали, `{ login: true }`
+     * — Google увёл на другой адрес (страница входа: cookie лежат, а вход уже не действует), `null` — не ответила
+     * (сеть, не 2xx, дольше `pageTimeoutMs`).
+     * ⚠️ «Увёл на другой адрес» — это «не вошли», а не «не смогли прочитать»: иначе человек с протухшим входом ходил бы
+     * по кругу «Передать — не получилось». Сверяем адрес ответа с адресом запроса (после всех переходов).
+     */
+    async function fetchPage(url) {
+      const ctl = typeof AbortController === 'function' ? new AbortController() : null
+      const timer = ctl ? setTimeout(() => ctl.abort(), pageTimeoutMs) : null
+      try {
+        const init = { credentials: 'include', cache: 'no-store', redirect: 'follow' }
+        if (ctl) init.signal = ctl.signal
+        const res = await fetchFn(url, init)
+        if (!res) return null
+        if (typeof res.url === 'string' && res.url && new URL(res.url).origin !== new URL(url).origin) return { login: true }
+        if (!res.ok) return null
+        return { text: await res.text() }
+      } catch {
+        return null
+      } finally {
+        if (timer) clearTimeout(timer)
+      }
+    }
+
+    /** Почта аккаунта со страницы (`spec.account.read` разбирает HTML) или `null`; увели на вход — `{ login: true }`. */
+    async function readPageEmail(spec) {
+      const page = await fetchPage(spec.account.url)
+      if (!page) return { email: null }
+      if (page.login) return { login: true }
+      return { email: typeof spec.account.read === 'function' ? spec.account.read(page.text) : null }
+    }
+
+    /**
+     * Cookie входа лежат, а сервис отправил на страницу входа (протухший или отозванный вход): на минуту помним «не вошли» —
+     * окно предложит «Войти», а не будет звать передать то, что не передастся. Вошёл заново — фон зовёт `forget`.
+     */
+    function markSignedOut(service) {
+      accounts.delete(service)
+      known.set(service, { at: now(), signedIn: false })
+    }
+
+    /**
      * Запомнить, что узнали об аккаунте: почту под маской и тариф. Не узнали ничего — не запоминаем: попробуем в
      * следующий раз.
      */
@@ -58,11 +106,32 @@
 
     /**
      * Сессия сервиса сейчас: `{ state: 'in', value, parsed? }` — вошли; `{ state: 'out' }` — точно не вошли;
-     * `{ state: 'unknown' }` — прочитать не вышло.
+     * `{ state: 'unknown' }` — прочитать не вышло. У `cookies-all` в удачном ответе ещё и `list` — весь нормализованный
+     * набор cookie домена; его `session` (ниже) подставит в финальный пакет вместе с почтой аккаунта.
      */
     async function readSession(service) {
       const spec = S.SERVICES[service]
       if (!spec) return UNKNOWN
+      if (spec.session.type === 'cookies-all') {
+        let list
+        try {
+          list = await cookies.getAll({ domain: spec.session.domain })
+        } catch {
+          return UNKNOWN
+        }
+        const bare = String(spec.session.domain || '').toLowerCase()
+        // Берём только cookie этого домена: Chrome возвращает поддомены тоже — они идут в пакет вместе с ним.
+        const scoped = (list || []).filter((c) => {
+          if (!c || typeof c.value !== 'string') return false
+          const d = String(c.domain || '').replace(/^\./, '').toLowerCase()
+          return d === bare || d.endsWith('.' + bare)
+        })
+        if (!scoped.length) return OUT
+        const signedIn = S.signedInByCookies(service, scoped)
+        if (signedIn === false) return OUT
+        if (signedIn !== true) return UNKNOWN
+        return { state: 'in', list: scoped }
+      }
       if (spec.session.type === 'cookie') {
         let cookie = null
         try {
@@ -119,6 +188,15 @@
           const found = session && session.parsed ? session : await readSession(service)
           return found.state === 'in' ? keepAbout(service, P.dig(found.parsed, spec.account.path), found.parsed) : NOBODY
         }
+        // Google: почта — страницей `myaccount.google.com` (HTML, `WIZ_global_data.oPEP7c`), JSON-ручки нет.
+        if (spec.account && spec.account.type === 'account-page') {
+          const found = await readPageEmail(spec)
+          if (found.login) {
+            markSignedOut(service)
+            return NOBODY
+          }
+          return keepAbout(service, found.email, null)
+        }
         const urls = []
         for (const part of [spec.account, spec.plan]) if (part && part.url && !urls.includes(part.url)) urls.push(part.url)
         const bodies = {}
@@ -160,6 +238,9 @@
       // Странице заказа почта не нужна — за ней и не ходим: лишний запрос к сервису без нажатия человека ни к чему.
       if (!withAccount) return { signedIn: true, account: null, plan: null }
       const about = await readAbout(service, session)
+      // Пока читали почту, страница аккаунта могла отправить на вход (`markSignedOut`) — тогда cookie есть, а входа нет.
+      const after = known.get(service)
+      if (after && after.signedIn === false && fresh(after)) return { signedIn: false, account: null, plan: null }
       return { signedIn: true, account: about.account, plan: about.plan }
     }
 
@@ -180,6 +261,23 @@
         const signedIn = session.state === 'in' ? true : session.state === 'out' ? false : null
         if (session.state === 'out') accounts.delete(service)
         return { signedIn, account: signedIn ? about.account : null, plan: signedIn ? about.plan : null, final: signedIn !== true || told }
+      }
+      // У пачки cookie (Gemini) быстрый взгляд ходит только за cookie: ни за почтой (страница myaccount), ни за
+      // тарифом. «Вошли» решают имена входа Google — те же, что у `serviceOfCookie`: все из `loginNames` (SID, HSID,
+      // APISID). Нет хотя бы одного — не вошли, и помнить об аккаунте уже нечего. Исключение — минута после того, как
+      // страница аккаунта отправила на вход (`markSignedOut`): cookie есть, а вход не действует.
+      if (spec.session.type === 'cookies-all') {
+        const remembered = known.get(service)
+        if (fresh(remembered) && remembered.signedIn === false) return { signedIn: false, account: null, plan: null, final: true }
+        let list
+        try {
+          list = await cookies.getAll({ domain: spec.session.domain })
+        } catch {
+          return { signedIn: null, account: null, plan: null, final: !spec.account && !spec.plan }
+        }
+        const signedIn = S.signedInByCookies(service, list || [])
+        if (signedIn === false) accounts.delete(service)
+        return { signedIn, account: signedIn === true ? about.account : null, plan: signedIn === true ? about.plan : null, final: signedIn !== true || told }
       }
       const remembered = known.get(service)
       if (fresh(remembered)) {
@@ -204,22 +302,51 @@
       return (await readAbout(service, null)).account
     }
 
-    /** Сама сессия — только по нажатию человека (сверку делает вызывающий, `protocol.js`). Всегда читается заново. */
+    /**
+     * Сама сессия — только по нажатию человека (сверку делает вызывающий, `protocol.js`). Всегда читается заново.
+     * У `cookies-all` (Gemini) сюда же собирается финальный пакет: cookies, который прочитал `readSession`, плюс полная
+     * почта аккаунта со страницы `myaccount.google.com` (её читаем ТОЛЬКО по нажатию: окну и странице заказа полная почта
+     * не нужна, у них она под маской). Без почты пакет не примут — отдаём `unavailable`.
+     */
     async function session(service) {
       const found = await readSession(service)
-      if (found.state === 'in') return { ok: true, value: found.value }
-      return { ok: false, code: found.state === 'out' ? 'signed_out' : 'unavailable' }
+      if (found.state !== 'in') return { ok: false, code: found.state === 'out' ? 'signed_out' : 'unavailable' }
+      const spec = S.SERVICES[service]
+      if (spec && spec.session.type === 'cookies-all') {
+        let email = null
+        if (spec.account && spec.account.type === 'account-page') {
+          const read = await readPageEmail(spec)
+          // Google увёл на страницу входа — вход не действует: окно предложит «Войти», а не «попробуйте ещё раз».
+          if (read.login) {
+            markSignedOut(service)
+            return { ok: false, code: 'signed_out' }
+          }
+          email = read.email
+        }
+        const payload = email ? S.googleExport(email, found.list, { nowSec: now() / 1000, version }) : null
+        if (!payload) return { ok: false, code: 'unavailable' }
+        return { ok: true, value: JSON.stringify(payload) }
+      }
+      return { ok: true, value: found.value }
     }
 
     /**
      * Разогреть перед нажатием (курсор подошёл к кнопке передачи): у сервиса со страницей сессии — прочитать её
      * заранее, чтобы связь с сайтом уже стояла и само нажатие ждало меньше. ⚠️ Прочитанное НЕ оставляем: по нажатию
-     * страница читается заново (сессию не храним). У cookie греть нечего — чтение мгновенное.
+     * страница читается заново (сессию не храним). У cookie греть нечего — чтение мгновенное; у Gemini (`cookies-all`)
+     * греем страницу `myaccount.google.com`, где лежит почта: по нажатию секунду не ждать её разогрева.
      */
     async function warm(service) {
       const spec = S.SERVICES[service]
-      if (!spec || spec.session.type !== 'page') return
-      await readSession(service)
+      if (!spec) return
+      if (spec.session.type === 'page') {
+        await readSession(service)
+        return
+      }
+      if (spec.session.type === 'cookies-all' && spec.account && spec.account.type === 'account-page') {
+        // Не оставляем ответ: хранение строки с полной почтой до нажатия ни к чему, нам нужна только связь с сайтом.
+        await fetchPage(spec.account.url)
+      }
     }
 
     /** Вошли или вышли — всё, что помнили про сервис, читаем заново. */

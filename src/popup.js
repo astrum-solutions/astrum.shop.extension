@@ -22,7 +22,8 @@
 // Список сервисов: картинка сервиса идёт на всю строку и уходит в тёмное, разделителя нет, «Скопировать» — отдельная
 // кнопка внутри строки; тариф аккаунта — словом после названия через точку, серым («Claude · Max»), без рамки.
 // «Скопировать» отвечает движением (галочка рисуется, кнопка и кромка зеленеют, по картинке проходит блик); пустого
-// места под списком нет.
+// места под списком нет. ⚠️ У Gemini «Скопировать» нет вовсе (`copy: false`, `services.js`): в буфер лёг бы весь вход в
+// Google, вставить его некуда. Строка остаётся (знак, название, почта под маской), справа пусто; не вошли — «Войти».
 //
 // «Передать сессию» в окне: сессию в форму заказа кладёт скрипт страницы заказа. Получилось — пропуск тут же говорит
 // «в заказе», и через мгновение окно уступает место странице заказа (там «Включить»). Первая версия закрывала окно
@@ -233,17 +234,21 @@
     const shape = `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><defs><clipPath id="${id}"><rect width="${w}" height="${h}" rx="${R}"/></clipPath><linearGradient id="${id}s" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#07080b" stop-opacity=".72"/><stop offset=".45" stop-color="#07080b" stop-opacity=".34"/><stop offset=".62" stop-color="#101116" stop-opacity=".7"/><stop offset="1" stop-color="#14151b" stop-opacity=".96"/></linearGradient><linearGradient id="${id}w" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".2"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs><g clip-path="url(#${id})"><image href="img/${service}.jpg" x="0" y="-20" width="${w}" height="100" preserveAspectRatio="xMidYMid slice" style="${dim ? 'filter:grayscale(1) brightness(.4)' : ''}"/><rect width="${w}" height="${h}" fill="url(#${id}s)"/><rect class="sweep" x="-90" y="-10" width="90" height="${h + 20}" fill="url(#${id}w)" transform="skewX(-18)"/></g><rect class="edge${dim ? ' dash' : ''}" x=".5" y=".5" width="${w - 1}" height="${h - 1}" rx="${R - 0.5}"/></svg>`
     const under = inside && status.account ? `<div class="ml">${esc(status.account)}</div>` : reading ? `<div class="ml">${sk(112, 8)}</div>` : ''
     const who = `<div><div class="n">${esc(spec.title)}${inside ? planChip(status.plan) : ''}</div>${under}</div>`
+    // ⚠️ У Gemini «Скопировать» нет (`copy: false` в таблице сервисов): вошли — строка остаётся лежать как есть (знак,
+    // название, почта под маской), справа пусто; не вошли — «Войти», как у всех.
     const right = !known
       ? `<span class="r wait">${sk(74, 8)}</span>`
       : !inside
         ? `<button type="button" class="r go" data-act="login" data-service="${service}"><span class="in">Войти${OUT(13)}</span></button>`
-        : act === 'done'
-          ? `<span class="r ok" role="status"><span class="in">${DRAWN_CHECK}Скопировано</span></span>`
-          : act === 'fail'
-            ? `<span class="r fail" role="status"><span class="in">Не вышло</span></span>`
-            : act === 'reading'
-              ? `<span class="r wait" aria-busy="true"><span class="in">${COPY}Читаем…</span></span>`
-              : `<button type="button" class="r" data-act="copy" data-service="${service}"><span class="in">${COPY}Скопировать</span></button>`
+        : !S.canCopy(service)
+          ? ''
+          : act === 'done'
+            ? `<span class="r ok" role="status"><span class="in">${DRAWN_CHECK}Скопировано</span></span>`
+            : act === 'fail'
+              ? `<span class="r fail" role="status"><span class="in">Не вышло</span></span>`
+              : act === 'reading'
+                ? `<span class="r wait" aria-busy="true"><span class="in">${COPY}Читаем…</span></span>`
+                : `<button type="button" class="r" data-act="copy" data-service="${service}"><span class="in">${COPY}Скопировать</span></button>`
     return {
       look: `${service}:${known ? (inside ? 'in' : 'out') : 'wait'}`,
       html: `<div class="mt${dim ? ' dim' : ''}" data-row="${service}" style="height:${h}px">${shape}<div class="l">${mark(service, 21, dim ? 'rgba(255,255,255,.55)' : '#fff')}<span data-slot="who-${service}">${who}</span></div><span data-slot="act-${service}">${right}</span></div>`,
@@ -270,7 +275,7 @@
   // ───── Как это устроено ─────
   const HOW = [
     ['<path d="M9 11V6a2 2 0 1 1 4 0v5"/><path d="M13 10.5a2 2 0 1 1 4 0V12"/><path d="M17 11.5a2 2 0 1 1 4 0V16a6 6 0 0 1-6 6h-2a6 6 0 0 1-5.2-3L5 15.5a2 2 0 0 1 3.4-2L9 14"/>', 'Только по вашему нажатию', 'Пока вы не нажали «Передать сессию» или «Скопировать», сессия никуда не уходит: расширение только смотрит, вошли ли вы.'],
-    ['<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="m10 17 5-5-5-5"/><path d="M15 12H3"/>', 'Сессия — это уже выполненный вход', 'Пароль мы не узнаём.'],
+    ['<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="m10 17 5-5-5-5"/><path d="M15 12H3"/>', 'Сессия — это уже выполненный вход', 'Пароль мы не узнаём. Для Gemini это сессия вашего аккаунта Google.'],
     [SHIELD, 'Уходит только в ваш заказ', 'Расширение ничего не хранит и больше никуда не отправляет. По сессии мы только включим подписку — потом её данные удалятся.'],
     ['<path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/>', 'Видит сессию, почту, тариф и адрес вкладки', 'Сессию, почту и тариф — на сайтах этих сервисов. Адрес вкладки — только чтобы узнать страницу проверки Claude; он не сохраняется. Историю и пароли — нет.'],
   ]
@@ -278,7 +283,7 @@
     return {
       key: 'how',
       head: `<div class="hd"><button type="button" class="back" data-act="back" aria-label="Назад">${BACK}</button><b>Как это устроено</b></div>`,
-      html: `<div class="how">${cards(HOW)}</div><div class="note">После включения можно выйти из аккаунта и войти снова — старая сессия перестанет работать · ${ABOUT_LINK}</div>`,
+      html: `<div class="how">${cards(HOW)}</div><div class="note">Если хотите, когда подписка включится, деактивируйте сессию: выйдите из аккаунта и войдите снова · ${ABOUT_LINK}</div>`,
     }
   }
 
@@ -557,7 +562,8 @@
      */
     async copy(target) {
       const service = P.serviceOrNull(target.dataset.service)
-      if (!service || model.copy[service] === 'reading') return
+      // ⚠️ У Gemini кнопки нет (`S.canCopy`); и подделанная разметка с `data-act="copy"` сессию не запросит.
+      if (!service || !S.canCopy(service) || model.copy[service] === 'reading') return
       const text = ask({ type: 'session', service }).then((answer) => {
         if (!answer || !answer.ok) throw new Error('no session')
         return answer.value

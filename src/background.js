@@ -29,6 +29,8 @@ if (typeof importScripts === 'function') importScripts('protocol.js', 'services.
   const reader = root.AstrumReader.createReader({
     cookies: api.cookies,
     fetch: (url, init) => fetch(url, init),
+    // Версия едет в пакет Gemini (`exporter_version`) — из манифеста, а не второй копией числа.
+    version: manifest.version,
   })
   const router = root.AstrumRouter.createRouter({ reader, selfId: api.runtime.id, origins: ORIGINS, popupUrl: POPUP_URL })
 

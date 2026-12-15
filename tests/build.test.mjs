@@ -30,13 +30,34 @@ for (const target of ['chrome', 'firefox']) {
     assert.equal(manifest.optional_host_permissions, undefined)
     assert.equal(manifest.host_permissions.some((h) => /anthropic|t\.me/.test(h)), false)
     // Сайты из таблицы сервисов и наш — ровно этот набор: лишний сайт — лишний доступ к чужим cookie.
-    const wanted = new Set(['astrum.shop'])
+    const wanted = new Set(['https://astrum.shop/*'])
     for (const id of S.ORDER) {
-      wanted.add(new URL(S.SERVICES[id].session.url).hostname)
-      if (S.SERVICES[id].account && S.SERVICES[id].account.url) wanted.add(new URL(S.SERVICES[id].account.url).hostname)
+      const spec = S.SERVICES[id]
+      if (spec.session.type === 'cookies-all') {
+        // У сервиса с пачкой cookie (Gemini) браузер фильтрует `cookies.getAll` по host_permissions, причём по СХЕМЕ
+        // адреса cookie: cookie без пометки Secure (у Google это SID, HSID, APISID) он отдаёт только при доступе к
+        // `http://…`, с пометкой — к `https://…`. Нужны оба, иначе пакет выходит без входа. Запросы расширения
+        // при этом идут только по https (`reader.test.mjs`, «запросы уходят только на сайты сервисов»).
+        wanted.add('http://*.' + spec.session.domain + '/*')
+        wanted.add('https://*.' + spec.session.domain + '/*')
+      } else {
+        wanted.add('https://' + new URL(spec.session.url).hostname + '/*')
+        if (spec.account && spec.account.url) wanted.add('https://' + new URL(spec.account.url).hostname + '/*')
+      }
     }
-    assert.deepEqual(manifest.host_permissions.map(hostOf).sort(), [...wanted].sort())
-    assert.ok(manifest.host_permissions.every((h) => h.startsWith('https://') && !h.includes('*.')))
+    assert.deepEqual([...manifest.host_permissions].sort(), [...wanted].sort())
+    // Wildcard хоста и адрес по `http://` допускаются только для сервисов `cookies-all` и только своего домена: лишнее —
+    // лишний доступ ко всем поддоменам чужого сайта и к его небезопасным cookie.
+    for (const h of manifest.host_permissions) {
+      if (!h.startsWith('https://')) assert.ok(h.startsWith('http://*.'), `${h}: http — только wildcard cookies-all`)
+      if (!h.includes('*.')) continue
+      const bare = new URL(h).hostname.replace(/^\*\./, '')
+      const okId = S.ORDER.some((id) => {
+        const spec = S.SERVICES[id]
+        return spec.session.type === 'cookies-all' && spec.session.domain === bare
+      })
+      assert.ok(okId, `${h}: wildcard не для cookies-all`)
+    }
     // Скрипт страницы — только на нашем сайте.
     assert.deepEqual(manifest.content_scripts.map((cs) => cs.matches), [[SITE]])
     assert.equal(manifest.externally_connectable, undefined)
@@ -109,7 +130,7 @@ test('сессию не сохраняем: хранилищем расшире�
 })
 
 test('адреса в коде — только сайты сервисов, наш и страница проверки личности Claude', () => {
-  const allowed = new Set(['astrum.shop', 'claude.ai', 'chatgpt.com', 'auth.openai.com', 'grok.com', 'higgsfield.ai', 'portal.anthropic.com'])
+  const allowed = new Set(['astrum.shop', 'claude.ai', 'chatgpt.com', 'auth.openai.com', 'grok.com', 'higgsfield.ai', 'portal.anthropic.com', 'accounts.google.com', 'myaccount.google.com'])
   for (const file of sources) {
     const urls = bare(file).match(/https?:\/\/[a-z0-9.-]+/gi) || []
     for (const url of urls) assert.ok(allowed.has(new URL(url).hostname), `${file}: ${url}`)
@@ -180,8 +201,14 @@ test('PRIVACY.md называет все сайты, доступы и серв�
   const texts = { ru: privacy.slice(0, cut), en: privacy.slice(cut) }
   const manifest = manifestOf('chrome')
   assert.deepEqual(manifestOf('firefox').host_permissions.map(hostOf).sort(), manifest.host_permissions.map(hostOf).sort())
+  // В политике и карточке сайт называем людям: без wildcard ⇒ для сервисов `cookies-all` ждём домен.
+  const sitesForText = (() => {
+    const out = new Set()
+    for (const h of manifest.host_permissions) out.add(hostOf(h).replace(/^\*\./, ''))
+    return [...out]
+  })()
   for (const [lang, text] of Object.entries(texts)) {
-    for (const host of manifest.host_permissions.map(hostOf)) assert.ok(text.includes(host), `${lang}: сайт ${host} не назван`)
+    for (const host of sitesForText) assert.ok(text.includes(host), `${lang}: сайт ${host} не назван`)
     for (const permission of manifest.permissions) assert.ok(text.includes(permission), `${lang}: доступ ${permission} не назван`)
     for (const id of S.ORDER) assert.ok(text.includes(S.SERVICES[id].title), `${lang}: сервис ${S.SERVICES[id].title} не назван`)
     // Заявление об ограниченном использовании данных магазин Chrome требует от каждого расширения — оно в обоих текстах.
@@ -243,7 +270,9 @@ test('адрес вкладки и право activeTab заявлены оди�
   assert.ok(between(popup, /const HOW = \[/, /function howView/).includes('адрес вкладки'), 'окно «Как это устроено»: нет адреса вкладки')
   // Каждое право и каждый сайт манифеста названы и в карточке (прежде сверялась только политика), а у права есть своё обоснование.
   for (const permission of manifest.permissions) assert.ok(listing.includes(`### Обоснование доступа \`${permission}\``), `карточка: нет обоснования права ${permission}`)
-  for (const host of manifest.host_permissions.map(hostOf)) assert.ok(listing.includes(host), `карточка: сайт ${host} не назван`)
+  // Карточка — для людей: wildcard-хост (`*.google.com`) называем голым доменом.
+  const sitesForListing = new Set(manifest.host_permissions.map((h) => hostOf(h).replace(/^\*\./, '')))
+  for (const host of sitesForListing) assert.ok(listing.includes(host), `карточка: сайт ${host} не назван`)
 })
 
 test('оба манифеста — одна версия и одно описание; описание помещается в 132 знака и называет обе вещи, что делает расширение', () => {
@@ -304,4 +333,42 @@ test('окно открывает оформление на сайте толь�
   assert.equal(/\bmodel\.\w*(?:url|from|front)\w*/i.test(popup), false, 'адрес вкладки лежит в состоянии окна')
   // Само окно ничего не открывает при показе: `tabs.create` — только внутри действий по нажатию.
   assert.equal([...popup.matchAll(/tabs\.create\(/g)].length, 5, 'сайт, «Мои заказы», открытый код, оформление услуги, вход в сервис — и всё')
+})
+
+// ───── Gemini без «Скопировать» и общие слова окна «Как это устроено» ─────
+//
+// У Gemini кнопки «Скопировать» нет (`copy: false` в таблице сервисов): в буфер лёг бы весь вход в Google целиком, а вставить
+// его некуда. Что у остальных кнопка есть, а у Gemini нет, заявлено везде одинаково: политика на обоих языках, карточка
+// магазина (описание и ответы проверяющим) и README. Магазин сверяет заявленное с поведением.
+// Тест краснеет, если фраза пропала из любого из пяти мест или Gemini вернули `copy` (`S.canCopy`).
+test('Gemini без «Скопировать»: политика (оба языка), карточка магазина и README говорят это одинаково', () => {
+  assert.equal(S.canCopy('gemini'), false)
+  const privacy = readFileSync(join(ROOT, 'PRIVACY.md'), 'utf8')
+  const cut = privacy.indexOf('## English version')
+  assert.ok(cut > 0)
+  const ru = privacy.slice(0, cut)
+  const en = privacy.slice(cut)
+  const listing = readFileSync(join(ROOT, 'store', 'listing.md'), 'utf8')
+  const readme = readFileSync(join(ROOT, 'README.md'), 'utf8')
+  assert.match(ru, /у Gemini «Скопировать» нет/)
+  assert.match(en, /Gemini has no «Скопировать»/)
+  assert.match(listing, /У Gemini её нет: вход в Google целиком в буфер не кладётся/)
+  assert.match(listing, /Gemini has no copy button/)
+  assert.match(listing, /the Gemini session is never copied/)
+  assert.match(readme, /у Gemini его нет/)
+  // Положительный контроль: у остальных «Скопировать» заявлено — оно не убрано отовсюду.
+  for (const id of ['claude', 'chatgpt', 'grok', 'higgsfield']) assert.equal(S.canCopy(id), true, id)
+  for (const [where, text] of Object.entries({ ru, en, listing, readme })) assert.ok(text.includes('Скопировать'), `${where}: «Скопировать» нигде не названо`)
+})
+
+// Слова окна «Как это устроено» — общие для всех сервисов: Gemini одним уточнением «аккаунт Google» (отдельной карточки
+// нет), нижняя строка — теми же словами, что «Это безопасно?» на сайте. Политика говорит то же: п. 7.2 — «выйдите из
+// аккаунта сервиса и войдите снова». Тест краснеет, если нижняя строка вернулась прежней («старая сессия перестанет работать»).
+test('окно «Как это устроено»: слова общие для всех сервисов; нижняя строка — как «Это безопасно?» на сайте', () => {
+  const popup = code('popup.js')
+  assert.ok(popup.includes('Пароль мы не узнаём. Для Gemini это сессия вашего аккаунта Google.'))
+  assert.ok(popup.includes('Если хотите, когда подписка включится, деактивируйте сессию: выйдите из аккаунта и войдите снова'))
+  assert.equal(popup.includes('старая сессия перестанет работать'), false)
+  const privacy = readFileSync(join(ROOT, 'PRIVACY.md'), 'utf8')
+  assert.match(privacy.slice(0, privacy.indexOf('## English version')), /выйдите из аккаунта сервиса и войдите снова/)
 })

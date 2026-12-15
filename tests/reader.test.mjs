@@ -1,7 +1,9 @@
 // Чтение сессии и почты: откуда берём, что отдаём, чего не храним.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
+import { manifestOf, visibleCookies } from './_harness.mjs'
 
 const require = createRequire(import.meta.url)
 const { createReader, ACCOUNT_TTL_MS } = require('../src/reader.js')
@@ -11,11 +13,18 @@ const S = require('../src/services.js')
 const SESSION_KEY = 'sk-ant-sid01-' + 'A'.repeat(40)
 const CHATGPT_PAGE = JSON.stringify({ user: { id: 'user-1', email: 'alexander@example.com' }, accessToken: 'eyJ.x.y', expires: '2026-12-01' })
 
-/** Подставной браузер: `jar` — cookie по «адрес|имя», `pages` — ответы сайтов по адресу. */
-function world({ jar = {}, pages = {}, clock = { t: 1_000_000 } } = {}) {
+/**
+ * Подставной браузер: `jar` — cookie по «адрес|имя», `pages` — ответы сайтов по адресу.
+ * `jar.google` — cookie домена google.com; браузер отдаёт из них только те, что разрешает `manifest` (по умолчанию —
+ * настоящий манифест Chrome): схема адреса cookie берётся из пометки Secure (`_harness.visibleCookies`).
+ * `redirects` — адрес → куда его уводит сайт (`res.url` ответа), `hang` — адреса, что не отвечают, пока не оборвут запрос.
+ */
+function world({ jar = {}, pages = {}, clock = { t: 1_000_000 }, manifest = manifestOf('chrome'), redirects = {}, hang = [], failing = {}, version = '1.2.0', pageTimeoutMs } = {}) {
   const calls = { cookies: [], fetch: [] }
   const reader = createReader({
     now: () => clock.t,
+    version,
+    pageTimeoutMs,
     cookies: {
       get: async (query) => {
         calls.cookies.push(query)
@@ -34,18 +43,39 @@ function world({ jar = {}, pages = {}, clock = { t: 1_000_000 } } = {}) {
       getAll: async (query) => {
         calls.cookies.push(query)
         if (jar.broken) throw new Error('cookies unavailable')
+        // Запрос по домену (Gemini — `{ domain: 'google.com' }`): берём пачку `jar.google`, если она есть, и
+        // возвращаем cookie своего и поддоменов, как это делает настоящий `cookies.getAll({ domain })` Chrome.
+        if (query.domain && !query.url) {
+          const bare = String(query.domain).replace(/^\./, '').toLowerCase()
+          const list = Array.isArray(jar.google) ? jar.google : []
+          const inDomain = list.filter((c) => {
+            const d = String(c.domain || '').replace(/^\./, '').toLowerCase()
+            return d === bare || d.endsWith('.' + bare)
+          })
+          return visibleCookies(manifest, inDomain).map((c) => ({ ...c }))
+        }
         // Браузер отдаёт cookie, которые ушли бы на этот адрес, — подставной сверяет сайт адреса.
         const site = new URL(query.url).origin
         return Object.entries(jar)
-          .filter(([key]) => key.startsWith(site + '|'))
+          .filter(([key]) => typeof key === 'string' && key.startsWith(site + '|'))
           .map(([key, value]) => ({ name: key.slice(site.length + 1), value }))
       },
     },
     fetch: async (url, init) => {
       calls.fetch.push({ url, init })
+      if (hang.includes(url)) {
+        // Сайт молчит: ответа нет, пока запрос не оборвут (как настоящий `fetch` с `signal`).
+        return new Promise((_, reject) => {
+          const abort = () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+          if (init && init.signal) init.signal.aborted ? abort() : init.signal.addEventListener('abort', abort)
+        })
+      }
       const body = pages[url]
-      if (body === undefined) return { ok: false, text: async () => '' }
-      return { ok: true, text: async () => body }
+      // `url` ответа — адрес ПОСЛЕ всех переходов, как у настоящего Response.
+      const final = redirects[url] || url
+      if (failing[url]) return { ok: false, status: failing[url], url: final, text: async () => '' }
+      if (body === undefined) return { ok: false, url: final, text: async () => '' }
+      return { ok: true, url: final, text: async () => body }
     },
   })
   return { reader, calls, jar, pages, clock }
@@ -440,18 +470,268 @@ test('разогрев: у ChatGPT страница сессии читаетс�
   assert.equal(w.calls.cookies.length, before)
 })
 
+// ── Gemini: сессия — весь набор cookie google.com, почта — из myaccount ──
+
+const FAR = 2_000_000_000
+/**
+ * Набор входа Google как он лежит у человека. ⚠️ SID, HSID и APISID — БЕЗ пометки Secure (так их ставит Google): браузер
+ * отдаёт такие cookie расширению только при доступе по `http://*.google.com/*` (`_harness.visibleCookies`). Ставить им
+ * `secure: true` нельзя — тесты перестанут сторожить манифест.
+ */
+const GOOGLE_LOGIN_COOKIES = [
+  { name: 'SID', value: 'SID-value', domain: '.google.com', path: '/', secure: false, httpOnly: false, session: false, expirationDate: FAR },
+  { name: 'HSID', value: 'HSID-value', domain: '.google.com', path: '/', secure: false, httpOnly: true, session: false, expirationDate: FAR },
+  { name: 'APISID', value: 'APISID-value', domain: '.google.com', path: '/', secure: false, httpOnly: false, session: false, expirationDate: FAR },
+  { name: 'SSID', value: 'SSID-value', domain: '.google.com', path: '/', secure: true, httpOnly: true, session: false, expirationDate: FAR },
+  { name: 'SAPISID', value: 'SAPISID-value', domain: '.google.com', path: '/', secure: true, httpOnly: false, session: false, expirationDate: FAR, sameSite: 'no_restriction' },
+  { name: '__Secure-1PSID', value: '1PSID-value', domain: '.google.com', path: '/', secure: true, httpOnly: true, session: false, expirationDate: FAR, sameSite: 'no_restriction' },
+  { name: '__Secure-3PSID', value: '3PSID-value', domain: '.google.com', path: '/', secure: true, httpOnly: true, session: false, expirationDate: FAR, sameSite: 'lax' },
+  // Сессионная cookie (без срока) — в пакет идёт с `expires: -1`.
+  { name: 'NID', value: 'NID-value', domain: '.google.com', path: '/', secure: true, httpOnly: true, session: true, sameSite: 'strict' },
+  // Cookie поддомена — тоже в пакете.
+  { name: 'LSID', value: 'LSID-value', domain: 'accounts.google.com', path: '/', secure: true, httpOnly: true, session: false, expirationDate: FAR },
+]
+const LOGIN_NAMES = ['SID', 'HSID', 'APISID']
+const MYACCOUNT_URL = 'https://myaccount.google.com/?authuser=0'
+const GOOGLE_HTML_OK = `<html><script>window.WIZ_global_data = {"oPEP7c":"alexander@example.com","dhtmlc":"true"};</script></html>`
+const NOW = Date.UTC(2026, 11, 15, 12, 0, 0)
+
+/**
+ * Что проверяет приём заказа в выгрузке Google (формат `google-cookie-export/v1`): вид, почта, число и вид cookie,
+ * вход — все три cookie на `.google.com` по пути `/`. Возвращает список нарушений — пустой, если выгрузку примут.
+ */
+function intakeProblems(payload) {
+  const out = []
+  if (!payload || payload.format !== 'google-cookie-export/v1') out.push('format')
+  if (!payload || payload.source !== 'google-cookie-exporter') out.push('source')
+  if (!payload || !S.validEmail(payload.email)) out.push('email')
+  if (!payload || typeof payload.exported_at !== 'string' || Number.isNaN(Date.parse(payload.exported_at))) out.push('exported_at')
+  if (!payload || typeof payload.exporter_version !== 'string' || !payload.exporter_version) out.push('exporter_version')
+  const cookies = payload && Array.isArray(payload.cookies) ? payload.cookies : []
+  if (cookies.length < 1 || cookies.length > 1000) out.push('count')
+  for (const c of cookies) {
+    const host = String(c.domain || '').replace(/^\./, '').toLowerCase()
+    const ok =
+      typeof c.name === 'string' && typeof c.value === 'string' && (host === 'google.com' || host.endsWith('.google.com')) &&
+      typeof c.path === 'string' && typeof c.secure === 'boolean' && typeof c.httpOnly === 'boolean' && typeof c.session === 'boolean' &&
+      Number.isFinite(c.expires)
+    if (!ok) out.push(`cookie:${c && c.name}`)
+  }
+  const have = new Set(cookies.filter((c) => c.domain === '.google.com' && c.path === '/' && c.value).map((c) => c.name))
+  for (const name of LOGIN_NAMES) if (!have.has(name)) out.push(`login:${name}`)
+  return out
+}
+
+test('Gemini: пакет — как его принимает заказ (google-cookie-export/v1): все поля, срок выгрузки, версия расширения', async () => {
+  const jar = { google: [...GOOGLE_LOGIN_COOKIES, { name: 'OLD', value: 'old', domain: '.google.com', path: '/', secure: true, httpOnly: false, session: false, expirationDate: 1_700_000_000 }] }
+  const w = world({ jar, pages: { [MYACCOUNT_URL]: GOOGLE_HTML_OK }, clock: { t: NOW }, version: '1.2.0' })
+  // Быстрый взгляд и состояние — без единого запроса в сеть.
+  assert.equal((await w.reader.peek('gemini')).signedIn, true)
+  assert.equal(w.calls.fetch.length, 0)
+  const found = await w.reader.session('gemini')
+  assert.equal(found.ok, true)
+  const payload = JSON.parse(found.value)
+  assert.deepEqual(intakeProblems(payload), [])
+  assert.equal(payload.format, 'google-cookie-export/v1')
+  assert.equal(payload.source, 'google-cookie-exporter')
+  assert.equal(payload.email, 'alexander@example.com')
+  assert.equal(payload.exported_at, '2026-12-15T12:00:00.000Z')
+  assert.equal(payload.exporter_version, '1.2.0')
+  // Просроченная cookie в пакет не идёт, остальные — все, включая поддомен.
+  assert.deepEqual(payload.cookies.map((c) => c.name).sort(), GOOGLE_LOGIN_COOKIES.map((c) => c.name).sort())
+  // Строго свои поля, как в выгрузке: ни `hostOnly`, ни `storeId`, ни `expirationDate` браузера.
+  for (const c of payload.cookies) {
+    assert.deepEqual(Object.keys(c).filter((k) => !['sameSite'].includes(k)).sort(), ['domain', 'expires', 'httpOnly', 'name', 'path', 'secure', 'session', 'value'])
+  }
+  const by = Object.fromEntries(payload.cookies.map((c) => [c.name, c]))
+  // Без Secure и с ним — как лежат в браузере: пакет их различает.
+  assert.equal(by.SID.secure, false)
+  assert.equal(by.SSID.secure, true)
+  assert.equal(by.HSID.httpOnly, true)
+  // Сессионная — `expires: -1`, с `sameSite` в виде выгрузки (None / Lax / Strict), без — поля нет.
+  assert.deepEqual([by.NID.session, by.NID.expires, by.NID.sameSite], [true, -1, 'Strict'])
+  assert.equal(by.SAPISID.sameSite, 'None')
+  assert.equal(by.__Secure_3PSID, undefined)
+  assert.equal(by['__Secure-3PSID'].sameSite, 'Lax')
+  assert.equal('sameSite' in by.SID, false)
+  assert.deepEqual([by.SID.session, by.SID.expires], [false, FAR])
+  // Порядок — по домену, пути и имени: так их ждёт приём заказа.
+  const keys = payload.cookies.map((c) => `${c.domain}\n${c.path}\n${c.name}`)
+  assert.deepEqual(keys, [...keys].sort((a, b) => a.localeCompare(b)))
+  // На сайт идёт один запрос — за почтой, по https и с оборванной по таймеру защитой; `credentials: include`,
+  // иначе myaccount отдал бы «вошли без аккаунта».
+  const myaccount = w.calls.fetch.filter((c) => c.url === MYACCOUNT_URL)
+  assert.equal(myaccount.length, 1)
+  assert.equal(myaccount[0].init.credentials, 'include')
+  assert.ok(myaccount[0].init.signal, 'у запроса за почтой есть таймер: без него он мог бы висеть вечно')
+})
+
+for (const target of ['chrome', 'firefox']) {
+  test(`Gemini (${target}): вход видно только при ОБОИХ адресах Google в манифесте — cookie без Secure браузер отдаёт лишь по http://`, async () => {
+    const manifest = manifestOf(target)
+    const whole = world({ jar: { google: GOOGLE_LOGIN_COOKIES }, manifest })
+    assert.equal((await whole.reader.peek('gemini')).signedIn, true, 'настоящий манифест: SID, HSID, APISID видны')
+    // Тот же набор при манифесте без `http://…`: SID, HSID, APISID браузер не отдаёт — «не вошли». Так выглядела бы ошибка:
+    // человек вошёл в Google, а расширение говорит «Войти», и заказ отвергает пакет без входа.
+    const withoutHttp = { ...manifest, host_permissions: manifest.host_permissions.filter((h) => !h.startsWith('http://')) }
+    assert.notDeepEqual(withoutHttp.host_permissions, manifest.host_permissions, 'в манифесте есть http://-адрес Google')
+    const broken = world({ jar: { google: GOOGLE_LOGIN_COOKIES }, manifest: withoutHttp, pages: { [MYACCOUNT_URL]: GOOGLE_HTML_OK } })
+    assert.equal((await broken.reader.peek('gemini')).signedIn, false)
+    assert.deepEqual(await broken.reader.session('gemini'), { ok: false, code: 'signed_out' })
+    // И в обратную сторону: нет `https://…` — не видны cookie с Secure (SSID, SAPISID, __Secure-…), пакет вышел бы неполным.
+    const withoutHttps = { ...manifest, host_permissions: manifest.host_permissions.filter((h) => !h.startsWith('https://*.google.com')) }
+    const partial = world({ jar: { google: GOOGLE_LOGIN_COOKIES }, manifest: withoutHttps, pages: { [MYACCOUNT_URL]: GOOGLE_HTML_OK } })
+    const names = JSON.parse((await partial.reader.session('gemini')).value).cookies.map((c) => c.name)
+    assert.ok(names.includes('SID') && !names.includes('SSID') && !names.includes('__Secure-1PSID'), names.join())
+  })
+}
+
+/**
+ * Настоящий ответ `cookies.getAll({ domain: 'google.com' })` Chrome 147 (cookie выдуманные, браузер — настоящий):
+ * `tests/fixtures/chrome-getall-google.json`. Тестовый мир выше собран по нашим догадкам о форме ответа — этот снимок
+ * держит его честным: `sameSite` приходит словами `unspecified` / `no_restriction` / `lax` / `strict`, у cookie
+ * поддомена `hostOnly: true` и домен без точки, у сессионной нет `expirationDate`, у каждой есть `storeId`.
+ */
+test('Gemini: настоящий ответ Chrome (снимок getAll) → пакет, который примет заказ', async () => {
+  const real = JSON.parse(readFileSync(new URL('./fixtures/chrome-getall-google.json', import.meta.url), 'utf8'))
+  assert.ok(real.length >= 10)
+  // Снимок и вправду из браузера, а не наша выдумка: у каждой cookie есть то, чего мы сами не пишем.
+  assert.ok(real.every((c) => typeof c.storeId === 'string' && typeof c.hostOnly === 'boolean'))
+  assert.ok(real.some((c) => c.sameSite === 'unspecified') && real.some((c) => c.sameSite === 'no_restriction'))
+  assert.ok(real.some((c) => c.session === true && !('expirationDate' in c)))
+  const w = world({ jar: { google: real }, pages: { [MYACCOUNT_URL]: GOOGLE_HTML_OK }, clock: { t: 1_700_000_000_000 }, version: '1.2.0' })
+  assert.equal((await w.reader.peek('gemini')).signedIn, true)
+  const found = await w.reader.session('gemini')
+  assert.equal(found.ok, true)
+  const payload = JSON.parse(found.value)
+  assert.deepEqual(intakeProblems(payload), [])
+  // Все cookie снимка — в пакете, ни одной лишней.
+  assert.deepEqual(payload.cookies.map((c) => c.name).sort(), real.map((c) => c.name).sort())
+  const by = Object.fromEntries(payload.cookies.map((c) => [c.name, c]))
+  // `unspecified` — без поля; остальное — словами выгрузки.
+  assert.equal('sameSite' in by.SID, false)
+  assert.equal(by['__Secure-3PSID'].sameSite, 'None')
+  assert.equal(by['1P_JAR'].sameSite, 'Lax')
+  assert.equal(by.COMPASS.sameSite, 'Strict')
+  // Сессионная — без срока, остальные — со сроком браузера.
+  assert.equal(by.NID.session, true)
+  assert.equal(by.NID.expires, -1)
+  assert.equal(by.SID.expires, real.find((c) => c.name === 'SID').expirationDate)
+  // Домен — как у браузера: `.google.com` с точкой у общих cookie, без точки у cookie одного поддомена.
+  assert.equal(by.SID.domain, '.google.com')
+  assert.equal(by['__Host-GAPS'].domain, 'accounts.google.com')
+})
+
+test('Gemini: «вошли» — только если на `.google.com` по пути `/` есть ВСЕ три: SID, HSID, APISID, с непустым значением', async () => {
+  const withoutOne = (name) => GOOGLE_LOGIN_COOKIES.filter((c) => c.name !== name)
+  for (const name of LOGIN_NAMES) {
+    const w = world({ jar: { google: withoutOne(name) }, pages: { [MYACCOUNT_URL]: GOOGLE_HTML_OK } })
+    assert.deepEqual(await w.reader.peek('gemini'), { signedIn: false, account: null, plan: null, final: true }, `без ${name}`)
+    assert.deepEqual(await w.reader.session('gemini'), { ok: false, code: 'signed_out' }, `без ${name}`)
+    assert.equal(w.calls.fetch.length, 0, `без ${name} за почтой не ходим`)
+  }
+  // Имя на месте, но не то, что приём засчитает: другой хост, другой путь, пустое значение.
+  const spoil = (change) => GOOGLE_LOGIN_COOKIES.map((c) => (c.name === 'HSID' ? { ...c, ...change } : c))
+  for (const change of [{ domain: 'google.com' }, { domain: 'accounts.google.com' }, { path: '/accounts' }, { value: '' }]) {
+    const w = world({ jar: { google: spoil(change) } })
+    assert.equal((await w.reader.peek('gemini')).signedIn, false, JSON.stringify(change))
+  }
+  // Один лишь `__Secure-1PSID` (раньше хватало любого из трёх «входных» имён) входом не считается.
+  const only = world({ jar: { google: GOOGLE_LOGIN_COOKIES.filter((c) => c.name === '__Secure-1PSID' || c.name === 'SID') } })
+  assert.equal((await only.reader.peek('gemini')).signedIn, false)
+})
+
+test('Gemini: без cookie входа Google — «не вошли»; есть вход, но почты узнать нельзя — «не знаем, не отдаём»', async () => {
+  // Нет cookie входа — сервис точно вылогинен.
+  const noLogin = world({ jar: { google: [{ name: 'NID', value: 'x', domain: '.google.com', path: '/', secure: true, session: true }] } })
+  assert.deepEqual(await noLogin.reader.peek('gemini'), { signedIn: false, account: null, plan: null, final: true })
+  assert.deepEqual(await noLogin.reader.session('gemini'), { ok: false, code: 'signed_out' })
+  // Есть вход, а на myaccount двух почт в одном HTML: `oPEP7c` не выбирается однозначно.
+  const twoAccounts = world({
+    jar: { google: GOOGLE_LOGIN_COOKIES },
+    pages: { [MYACCOUNT_URL]: `<html><script>var a = {"oPEP7c":"one@example.com"}; var b = {"oPEP7c":"two@example.com"};</script></html>` },
+  })
+  assert.deepEqual(await twoAccounts.reader.session('gemini'), { ok: false, code: 'unavailable' })
+  // Страница почты не ответила — сессию не отдаём: в пакете почта обязательна.
+  const noMail = world({ jar: { google: GOOGLE_LOGIN_COOKIES } })
+  assert.deepEqual(await noMail.reader.session('gemini'), { ok: false, code: 'unavailable' })
+  // Сайт ответил ошибкой (не вход) — «не знаем», а не «вышли»: в окне остаётся «Передать», пусть и с «попробуйте ещё раз».
+  const broken = world({ jar: { google: GOOGLE_LOGIN_COOKIES }, pages: { [MYACCOUNT_URL]: GOOGLE_HTML_OK }, failing: { [MYACCOUNT_URL]: 503 } })
+  assert.deepEqual(await broken.reader.session('gemini'), { ok: false, code: 'unavailable' })
+  assert.equal((await broken.reader.peek('gemini')).signedIn, true)
+})
+
+test('Gemini: Google увёл со страницы аккаунта на вход (cookie лежат, вход не действует) — «не вошли», пока человек не войдёт заново', async () => {
+  const LOGIN_PAGE = 'https://accounts.google.com/v3/signin/identifier?continue=https%3A%2F%2Fmyaccount.google.com%2F'
+  const w = world({ jar: { google: GOOGLE_LOGIN_COOKIES }, pages: { [MYACCOUNT_URL]: '<html>войдите</html>' }, redirects: { [MYACCOUNT_URL]: LOGIN_PAGE } })
+  assert.equal((await w.reader.peek('gemini')).signedIn, true, 'по cookie ещё «вошёл»')
+  assert.deepEqual(await w.reader.session('gemini'), { ok: false, code: 'signed_out' })
+  // Окно после отказа спрашивает заново — и видит «не вошли» (кнопка «Войти»), а не «Передать» по кругу.
+  assert.deepEqual(await w.reader.peek('gemini'), { signedIn: false, account: null, plan: null, final: true })
+  assert.deepEqual(await w.reader.status('gemini'), { signedIn: false, account: null, plan: null })
+  // Вошёл заново — фон зовёт `forget` по перемене cookie входа: снова решают cookie.
+  w.reader.forget('gemini')
+  assert.equal((await w.reader.peek('gemini')).signedIn, true)
+  // Тот же уход на вход при чтении почты для окна (`status`): не «вошли без почты», а «не вошли».
+  const second = world({ jar: { google: GOOGLE_LOGIN_COOKIES }, pages: { [MYACCOUNT_URL]: '<html>войдите</html>' }, redirects: { [MYACCOUNT_URL]: LOGIN_PAGE } })
+  assert.deepEqual(await second.reader.status('gemini'), { signedIn: false, account: null, plan: null })
+  // Пройдёт минута — спрашиваем cookie заново (запомненное «не вошли» не вечное).
+  second.clock.t += ACCOUNT_TTL_MS + 1
+  assert.equal((await second.reader.peek('gemini')).signedIn, true)
+})
+
+test('Gemini: страница аккаунта не отвечает дольше срока — «не получилось», а не вечное «Читаем…»', async () => {
+  const w = world({ jar: { google: GOOGLE_LOGIN_COOKIES }, hang: [MYACCOUNT_URL], pageTimeoutMs: 20 })
+  const started = Date.now()
+  assert.deepEqual(await w.reader.session('gemini'), { ok: false, code: 'unavailable' })
+  assert.ok(Date.now() - started < 2000, 'запрос оборван по таймеру')
+  assert.equal((await w.reader.peek('gemini')).signedIn, true, 'зависшая страница — не «вышли»')
+})
+
+test('Gemini: разогрев греет страницу myaccount, но прочитанное не остаётся — по нажатию почта читается снова', async () => {
+  const w = world({ jar: { google: GOOGLE_LOGIN_COOKIES }, pages: { [MYACCOUNT_URL]: GOOGLE_HTML_OK } })
+  assert.equal(await w.reader.warm('gemini'), undefined)
+  assert.equal(w.calls.fetch.length, 1)
+  const first = await w.reader.session('gemini')
+  assert.equal(first.ok, true)
+  assert.equal(w.calls.fetch.length, 2, 'почта читается заново, не из разогрева')
+})
+
+test('Gemini: окну почта идёт под маской, а полный адрес — только в самой сессии', async () => {
+  const w = world({ jar: { google: GOOGLE_LOGIN_COOKIES }, pages: { [MYACCOUNT_URL]: GOOGLE_HTML_OK } })
+  assert.deepEqual(await w.reader.status('gemini'), { signedIn: true, account: 'alex•••@example.com', plan: null })
+  // Полная почта из окна наружу не идёт.
+  assert.equal(await w.reader.account('gemini'), 'alex•••@example.com')
+  const session = await w.reader.session('gemini')
+  const payload = JSON.parse(session.value)
+  assert.equal(payload.email, 'alexander@example.com')
+})
+
 test('запросы уходят только на сайты сервисов', async () => {
   const w = world({
-    jar: { 'https://claude.ai|sessionKey': SESSION_KEY, 'https://grok.com|sso': 'eyJ.a.b' },
+    jar: { 'https://claude.ai|sessionKey': SESSION_KEY, 'https://grok.com|sso': 'eyJ.a.b', google: GOOGLE_LOGIN_COOKIES },
     pages: {
       'https://claude.ai/api/account': JSON.stringify({ email_address: 'alexander@example.com' }),
       'https://chatgpt.com/api/auth/session': CHATGPT_PAGE,
+      [MYACCOUNT_URL]: GOOGLE_HTML_OK,
     },
   })
-  for (const id of ['claude', 'chatgpt', 'grok']) {
+  for (const id of ['claude', 'chatgpt', 'grok', 'gemini']) {
     await w.reader.status(id)
     await w.reader.session(id)
   }
   const hosts = new Set(w.calls.fetch.map((c) => new URL(c.url).hostname))
-  assert.deepEqual([...hosts].sort(), ['chatgpt.com', 'claude.ai', 'grok.com'])
+  assert.deepEqual([...hosts].sort(), ['chatgpt.com', 'claude.ai', 'grok.com', 'myaccount.google.com'])
+})
+
+// ⚠️⚠️ Кто копируется в буфер (`copy: false` в таблице): только у Gemini «Скопировать» нет. Остальным она как была;
+// неизвестное имя и служебные имена объекта — нет (`canCopy` не доверяет ключу, которого в таблице нет).
+// Тест краснеет, если у Gemini снова нет `copy: false` или `canCopy` читает `SERVICES[service]` без проверки собственного
+// свойства (красный на `__proto__`).
+test('таблица сервисов: «Скопировать» есть у всех, кроме Gemini; чужим именам — нет', () => {
+  for (const id of ['claude', 'chatgpt', 'grok', 'higgsfield']) assert.equal(S.canCopy(id), true, id)
+  assert.equal(S.canCopy('gemini'), false)
+  // Gemini — в таблице и в списке окна: нет не «такого сервиса», а именно копирования.
+  assert.ok(S.SERVICES.gemini && S.ORDER.includes('gemini'))
+  for (const name of ['nope', '', '__proto__', 'constructor', 'toString', undefined, null, 7]) assert.equal(S.canCopy(name), false, String(name))
 })

@@ -17,7 +17,7 @@
 | Поле | Что вписать |
 | --- | --- |
 | Название | из манифеста: `astrum.shop` |
-| Краткое описание | из манифеста: «Передаёт сессию Claude, ChatGPT, Grok, Higgsfield в заказ astrum.shop по нажатию; предлагает пройти проверку личности Claude за вас.» |
+| Краткое описание | из манифеста: «Передаёт сессию Claude, ChatGPT, Grok, Higgsfield, Gemini в заказ astrum.shop; поможет пройти проверку личности Claude.» |
 | Язык | русский |
 | Категория | Инструменты (Tools) |
 | Значок 128×128 | из архива (`icons/icon-128.png`) |
@@ -32,18 +32,18 @@
 ### Подробное описание
 
 ```text
-Расширение магазина astrum.shop передаёт сессию Claude, ChatGPT, Grok или Higgsfield в ваш заказ на сайте astrum.shop — одним нажатием, без поиска cookie в настройках браузера. А на странице проверки личности Claude предлагает пройти эту проверку за вас.
+Расширение магазина astrum.shop передаёт сессию Claude, ChatGPT, Grok, Higgsfield или Gemini в ваш заказ на сайте astrum.shop — одним нажатием, без поиска cookie в настройках браузера. А на странице проверки личности Claude предлагает пройти эту проверку за вас.
 
 ДЛЯ ЧЕГО
 Вы купили на astrum.shop подписку на нейросеть с активацией на вашем аккаунте. Чтобы её включить, магазину нужна сессия — уже выполненный вход в сервис. Пароль при этом не нужен, и расширение его не видит.
 
 КАК ЭТО РАБОТАЕТ
 1. Откройте свой заказ на astrum.shop.
-2. Войдите в Claude, ChatGPT, Grok или Higgsfield в этом же браузере — если ещё не вошли.
+2. Войдите в Claude, ChatGPT, Grok, Higgsfield или Gemini в этом же браузере — если ещё не вошли. У Gemini вход — через ваш Google-аккаунт (google.com).
 3. Нажмите «Передать сессию» — на странице заказа или в окне расширения.
 4. Нажмите «Включить» на странице заказа.
 
-В окне расширения видно, в какие сервисы вы вошли, под какой почтой и на каком тарифе. Кнопка «Скопировать» кладёт сессию в буфер обмена — если нужно вставить её вручную.
+В окне расширения видно, в какие сервисы вы вошли, под какой почтой и на каком тарифе. Кнопка «Скопировать» кладёт сессию в буфер обмена — если нужно вставить её вручную. У Gemini её нет: вход в Google целиком в буфер не кладётся, его передают только в заказ.
 
 ПРОВЕРКА ЛИЧНОСТИ CLAUDE
 Если Claude просит пройти проверку личности и вы нажали значок расширения на странице https://portal.anthropic.com/verify, окно предлагает пройти её за вас — это услуга магазина astrum.shop. Кнопка «Пройти за меня» открывает в новой вкладке страницу оформления этой услуги на сайте магазина. Расширение смотрит только адрес вкладки, на которой вы нажали значок: содержимое страницы оно не читает и не меняет, адрес не сохраняет и никуда не отправляет. Без вашего нажатия на кнопку ничего не открывается.
@@ -51,7 +51,8 @@
 ЧТО РАСШИРЕНИЕ ДЕЛАЕТ С ДАННЫМИ
 • Сессия уходит только по вашему нажатию и только в ваш заказ на astrum.shop.
 • Расширение ничего не хранит и ничего не отправляет другим сайтам. Своего сервера у него нет.
-• Оно работает только на сайтах claude.ai, chatgpt.com, grok.com, higgsfield.ai и astrum.shop. Другие сайты, историю браузера и пароли не видит; единственное исключение — адрес вкладки, на которой вы нажали значок.
+• Оно работает только на сайтах claude.ai, chatgpt.com, grok.com, higgsfield.ai, google.com (для Gemini — вход в сервис живёт на google.com) и astrum.shop. Другие сайты, историю браузера и пароли не видит; единственное исключение — адрес вкладки, на которой вы нажали значок.
+• Переписку в Gmail, файлы Google Drive, календарь и другие сервисы Google не читает — со страниц google.com только набор ваших cookie входа в Google (чтобы собрать сессию Gemini) и страницу вашего профиля myaccount.google.com (чтобы узнать выбранную почту). Доступ к google.com запрошен и по http://, и по https://: часть cookie входа в Google (SID, HSID, APISID) не помечена как защищённая, а браузер отдаёт такие cookie расширению только при доступе по http://; сами запросы идут только по https://.
 • В нём нет сторонней рекламы и счётчиков.
 • Сессия нужна только чтобы включить оплаченную подписку; после активации она удаляется.
 
@@ -61,7 +62,7 @@
 Расширение — часть магазина astrum.shop. Оно не является продуктом Anthropic, OpenAI или xAI и не связано с ними.
 
 IN ENGLISH
-The astrum.shop extension lets a customer of the astrum.shop store pass the sign-in session of their own Claude, ChatGPT, Grok or Higgsfield account into their own order on astrum.shop with one click, so the store can activate the subscription they paid for. The session is passed only when you click, only to your order page; the extension stores nothing and has no server of its own. If you click its icon on Claude's identity-verification page (https://portal.anthropic.com/verify), its window also offers the store's service of completing that verification for you; a button opens the page for ordering that service on the store's website. For that it reads only the address of the tab you clicked on — not the page itself. Open source: https://github.com/astrum-solutions/astrum.shop.extension
+The astrum.shop extension lets a customer of the astrum.shop store pass the sign-in session of their own Claude, ChatGPT, Grok, Higgsfield or Gemini account into their own order on astrum.shop with one click, so the store can activate the subscription they paid for. The session is passed only when you click, only to your order page; the extension stores nothing and has no server of its own. For Gemini the session is the set of cookies of your sign-in to Google (google.com); the extension does not read your Gmail, Drive, Calendar or other Google services. If you click its icon on Claude's identity-verification page (https://portal.anthropic.com/verify), its window also offers the store's service of completing that verification for you; a button opens the page for ordering that service on the store's website. For that it reads only the address of the tab you clicked on — not the page itself. Open source: https://github.com/astrum-solutions/astrum.shop.extension
 ```
 
 ### Снимки
@@ -81,6 +82,10 @@ The astrum.shop extension lets a customer of the astrum.shop store pass the sign
 Меняется окно расширения или шаг на странице заказа — снимки переснять: магазин ждёт на них настоящий вид. (В версии 1.2.0
 пересняты 4 и 5 — в них изменились подпись под списком и карточка «Видит …» — и добавлен 6.)
 
+⚠️ **Магазин держит максимум ПЯТЬ снимков** (кабинет отказывает шестому: «Добавлено максимально допустимое количество скриншотов»;
+выяснилось 18.11.2026 при загрузке 1.2.0). В 1.2.0 идут 1, 2, 4, 5 и 6; снимок 3 (страница заказа после передачи — это
+сайт, а не расширение) в кабинет НЕ грузится и из него убирается. Шестой кадр в будущем — только вместо одного из старых.
+
 ---
 
 ## 2. Конфиденциальность (Privacy practices)
@@ -90,7 +95,7 @@ The astrum.shop extension lets a customer of the astrum.shop store pass the sign
 ### Единственное назначение (Single purpose)
 
 ```text
-The extension is a companion for customers of the astrum.shop store, which activates AI subscriptions (Claude, ChatGPT, Grok, Higgsfield) on the customer's own account. It does two things, both only on the user's click. 1) It passes the sign-in session of the customer's own account into their own order on astrum.shop; the store uses the session only to activate the subscription the customer has paid for. 2) On Claude's identity-verification page (https://portal.anthropic.com/verify) its window offers the store's service of completing that verification for the customer, with a button that opens the page for ordering that service on the store's website in a new tab. Apart from the sign-in data of those four services, nothing is read from the content of any site, nothing is stored, and the extension sends nothing to any server: the session goes only to the user's own order page and only when the user clicks «Передать сессию» (Pass the session) or «Скопировать» (Copy), and that page is opened only when the user clicks «Пройти за меня» (Do it for me). The source code is open: https://github.com/astrum-solutions/astrum.shop.extension
+The extension is a companion for customers of the astrum.shop store, which activates AI subscriptions (Claude, ChatGPT, Grok, Higgsfield, Gemini) on the customer's own account. It does two things, both only on the user's click. 1) It passes the sign-in session of the customer's own account into their own order on astrum.shop; the store uses the session only to activate the subscription the customer has paid for. For Gemini the session is the set of cookies of the customer's own sign-in to Google (google.com): Google has no single cookie that by itself carries the sign-in, and the provider needs the whole set. 2) On Claude's identity-verification page (https://portal.anthropic.com/verify) its window offers the store's service of completing that verification for the customer, with a button that opens the page for ordering that service on the store's website in a new tab. Apart from the sign-in data of those five services, nothing is read from the content of any site, nothing is stored, and the extension sends nothing to any server: the session goes only to the user's own order page and only when the user clicks «Передать сессию» (Pass the session) or «Скопировать» (Copy), and that page is opened only when the user clicks «Пройти за меня» (Do it for me). The source code is open: https://github.com/astrum-solutions/astrum.shop.extension
 ```
 
 ### Обоснование доступа `activeTab`
@@ -102,7 +107,7 @@ Used only when the user clicks the extension's toolbar icon. The popup reads the
 ### Обоснование доступа `cookies`
 
 ```text
-1) To know whether the user is signed in to claude.ai, chatgpt.com, grok.com or higgsfield.ai, so that the popup and the order page show the right state and the right button. 2) To read the session cookie of claude.ai (sessionKey), grok.com (sso) and higgsfield.ai (__client) at the moment the user clicks «Передать сессию» (Pass the session) or «Скопировать» (Copy). cookies.onChanged is used only to refresh the signed-in state when the user signs in or out. Cookies of any other site are not accessible to the extension.
+1) To know whether the user is signed in to claude.ai, chatgpt.com, grok.com, higgsfield.ai or Google (google.com, for Gemini), so that the popup and the order page show the right state and the right button. 2) To read the session cookie of claude.ai (sessionKey), grok.com (sso) and higgsfield.ai (__client), and to assemble the Gemini session from the set of the user's own sign-in cookies for Google (google.com), at the moment the user clicks «Передать сессию» (Pass the session) or «Скопировать» (Copy); the Gemini session is never copied, only passed to the order page. cookies.onChanged is used only to refresh the signed-in state when the user signs in or out. Cookies of any other site are not accessible to the extension.
 ```
 
 ### Обоснование доступа `scripting`
@@ -114,7 +119,7 @@ Used only in runtime.onInstalled (install and update) to inject the extension's 
 ### Обоснование доступа к сайтам (Host permissions)
 
 ```text
-claude.ai, chatgpt.com, grok.com and higgsfield.ai are the four services whose subscriptions the store activates. The extension requests the user's own account e-mail and plan name from the service — they are shown to the user in the popup (the e-mail only in masked form) so that the user can see which account's session they are passing — and, for ChatGPT, reads the session from the service's session endpoint when the user clicks. astrum.shop is the store's own site: the content script runs only there, tells the popup which order is open and which service's session it is waiting for, and puts the session into the order form when the user clicks. No wildcard hosts and no other sites are requested.
+claude.ai, chatgpt.com, grok.com, higgsfield.ai and google.com are the five services whose subscriptions the store activates (Gemini lives on google.com). The extension requests the user's own account e-mail and plan name from the service — they are shown to the user in the popup (the e-mail only in masked form) so that the user can see which account's session they are passing — and, for ChatGPT, reads the session from the service's session endpoint when the user clicks. On google.com the extension reads only the set of the user's own sign-in cookies for Google (to assemble the Gemini session) and the user's profile page myaccount.google.com (to learn which e-mail is currently selected); your Gmail, Drive, Calendar and other Google services are not read. astrum.shop is the store's own site: the content script runs only there, tells the popup which order is open and which service's session it is waiting for, and puts the session into the order form when the user clicks. The google.com host is requested as a wildcard (*.google.com), for both http:// and https:// addresses: Google's sign-in cookies for the account are spread across subdomains, and Chrome's cookies API filters by the extension's host permissions — and by the cookie's scheme: cookies without the Secure flag (SID, HSID, APISID) are handed to an extension only when it holds an http:// permission for the host, those with it only for https://. The extension itself sends requests only over https://. No other wildcard hosts and no other sites are requested.
 ```
 
 ### Удалённый код (Remote code)
@@ -158,7 +163,7 @@ https://github.com/astrum-solutions/astrum.shop.extension/blob/main/PRIVACY.md
 Второй абзац — только если для проверяющих заведён пробный заказ: вместо `<ссылка>` — его адрес.
 
 ```text
-Without an order: click the extension icon. The popup lists Claude, ChatGPT, Grok and Higgsfield and shows whether you are signed in to each of them in this browser. For a signed-in service «Скопировать» (Copy) puts the session on the clipboard; for the others «Войти» (Sign in) opens the service's sign-in page.
+Without an order: click the extension icon. The popup lists Claude, ChatGPT, Grok, Higgsfield and Gemini and shows whether you are signed in to each of them in this browser (Gemini follows your Google sign-in on google.com). For a signed-in Claude, ChatGPT, Grok or Higgsfield, «Скопировать» (Copy) puts the session on the clipboard; Gemini has no copy button (its session goes only to the order page, never to the clipboard); for a service you are not signed in to, «Войти» (Sign in) opens its sign-in page.
 
 On Claude's identity-verification page (version 1.2.0 and later): open https://portal.anthropic.com/verify in a tab and click the extension icon. The popup shows «Claude просит проверку личности» with the button «Пройти за меня» (Do it for me), which opens https://astrum.shop/checkout?product=claude-identity-check&kyc_mode=portal in a new tab. The window appears only for that exact address (portal.anthropic.com, path /verify or /verify/…); on any other page the popup is the list above. The extension reads only the address of the tab you clicked on (the activeTab permission) and nothing happens until you press the button.
 
@@ -173,13 +178,23 @@ With an order (a demo order, nothing is charged): <ссылка>. Sign in to cla
 2. Архив собран командой `node pack.mjs chrome --zip` (тесты зелёные), номер версии новый.
 3. Снимки соответствуют тому, как расширение выглядит сейчас.
 
+### Что нового в 1.3.0 и что поменять в кабинете
+
+Новое: пятый сервис — Gemini. Его сессия — набор cookie входа в Google (google.com), её расширение передаёт только в заказ,
+кнопки «Скопировать» у Gemini нет. Новые адреса в доступах — `http://*.google.com/*` и `https://*.google.com/*`: при
+обновлении браузер покажет новое предупреждение о доступе и отключит расширение у тех, кто уже поставил, пока они не
+подтвердят доступ. Проверку магазин проведёт заново.
+В кабинете заново вписать: краткое и подробное описание (раздел 1), «единственное назначение», обоснования `cookies` и
+доступа к сайтам, инструкции для проверяющих (раздел 2 и 4 — уже с Gemini); виды данных — без изменений; политика —
+обновлённый `PRIVACY.md`. Снимки 1 и 4 показывают четыре сервиса из пяти: их можно оставить или переснять.
+
 ### Что нового в 1.2.0 и что поменять в кабинете
 
 Новое: на странице проверки личности Claude окно предлагает пройти её за вас и по кнопке открывает страницу оформления
 услуги на сайте магазина. Новое право — `activeTab` (адрес вкладки, на которой нажали значок): предупреждения при установке оно не
 вызывает, поэтому браузер не должен отключать расширение у тех, кто уже поставил, — но проверку магазин проведёт заново.
 В кабинете заново вписать: краткое описание (из манифеста), «единственное назначение», обоснование `activeTab`, виды
-данных (добавлен Web history), снимок 6, инструкции для проверяющих; политика — обновлённый `PRIVACY.md` (в ней
+данных (добавлен Web history), снимок 6 (снимков максимум пять: старый 3 убрать, 4 и 5 заменить), инструкции для проверяющих; политика — обновлённый `PRIVACY.md` (в ней
 изменились п. 1.2, 2.1, 2.4, 2.5, 3.5, 4.3 и 6.1).
 
 Если магазин не пропустит версию с передачей — запасная сборка `node pack.mjs chrome --copy-only --zip` (только

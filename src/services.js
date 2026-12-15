@@ -1,10 +1,12 @@
 // Таблица сервисов — ОДНА на фон, окно и скрипт страницы: одно правило — один файл.
 //
-// ⚠️⚠️ Новый сервис (Gemini, Higgsfield) — строка здесь, сайт сервиса в `host_permissions` обоих манифестов и фон в
+// ⚠️⚠️ Новый сервис (Higgsfield) — строка здесь, сайт сервиса в `host_permissions` обоих манифестов и фон в
 // `img/`: окно, фон и страница заказа берут всё отсюда, отдельных списков у них нет.
 // ⚠️ Где лежит сессия — то же, что страница заказа без расширения просит достать руками:
 // Claude — cookie `sessionKey`, Grok — cookie `sso`, Higgsfield — cookie `__client`, ChatGPT — текст страницы
-// `/api/auth/session` целиком.
+// `/api/auth/session` целиком, Gemini — пачка cookie google.com (`cookies-all`): один вход у Google несут SID / HSID /
+// APISID / __Secure-1PSID вместе, и заказ принимает только этот пакет (формат
+// `google-cookie-export/v1` с почтой аккаунта внутри).
 // ⚠️ Формат значения здесь НЕ проверяем: его проверяет форма заказа на сайте — вторая копия правила разъехалась бы
 // с первой.
 // ⚠️ Адреса «Войти» и знаки сервисов — те же, что на сайте astrum.shop.
@@ -87,6 +89,33 @@
     return /^[\p{L}\p{N}][\p{L}\p{N} +.\-]{0,23}$/u.test(text) ? text : null
   }
 
+  /** Строгая проверка почты: вид, длина, запрещённые знаки — такая же, какой её ждёт приём заказа на сайте. */
+  const EMAIL_RE = /^[^\s<>"'\\/@]+@[^\s<>"'\\/@]+\.[^\s<>"'\\/@]+$/
+  function validEmail(value) {
+    return typeof value === 'string' && value.length > 0 && value.length <= 254 && EMAIL_RE.test(value)
+  }
+
+  /**
+   * Почта аккаунта со страницы `myaccount.google.com/?authuser=…`: внутри её HTML Google кладёт `WIZ_global_data.oPEP7c`
+   * — выбранный сейчас адрес. Нашли одну (она же выбранная) — возвращаем, несколько или ноль — `null`: при двух почтах
+   * нельзя узнать, которая на самом деле в фокусе.
+   */
+  function googleEmail(html) {
+    if (typeof html !== 'string' || !html) return null
+    const found = new Set()
+    const re = /"oPEP7c"\s*:\s*("(?:\\.|[^"\\])*")/g
+    let match
+    while ((match = re.exec(html)) !== null) {
+      try {
+        const value = JSON.parse(match[1])
+        if (validEmail(value)) found.add(value)
+      } catch {
+        /* в этом вхождении — не строка-почта */
+      }
+    }
+    return found.size === 1 ? [...found][0] : null
+  }
+
   const SERVICES = {
     claude: {
       title: 'Claude',
@@ -143,10 +172,40 @@
       tint: ['#D1FE17', '#5C7300'],
       mark: { vb: "0 0 20 20", d: "M18.3498 9.83713L18.3339 9.65759C18.1831 7.93447 17.0963 4.69261 14.0816 4.69261C11.8445 4.69261 10.1545 6.97097 8.66311 8.97967C7.47302 10.5883 6.4419 11.9683 5.3073 11.9683C5.00574 11.9357 4.61708 11.7805 4.3792 11.4294C4.16497 11.1108 4.10948 10.7026 4.22046 10.2126C4.39489 9.43684 5.39463 8.7182 6.44963 7.95063C7.02864 7.54238 7.6238 7.10955 8.03634 6.69311C9.22643 5.5091 9.82932 4.65164 9.82932 3.2717C9.82932 1.89176 9.09157 1.20565 8.47276 0.911636C7.23514 0.323844 5.41851 0.666781 4.26026 1.69583C4.08583 1.85922 3.91117 2.01418 3.75243 2.16119C2.58622 3.23097 1.80094 3.95781 0 3.40232V5.63972C2.38791 6.72588 4.39512 4.65164 5.15675 3.69633C5.74372 3.06758 6.36253 2.70006 6.82283 2.70006H6.84671C7.05298 2.70825 7.22741 2.78995 7.35454 2.93696C7.56081 3.18204 7.64018 3.46786 7.60038 3.78622C7.51305 4.45594 6.83875 5.23967 5.60113 6.09713C4.14928 7.10159 1.7218 8.78374 1.53122 10.8987C1.3884 12.4177 2.15003 13.9365 3.34012 14.5243C6.11669 15.8798 7.80665 13.5444 9.5994 11.0783C10.9719 9.1756 12.273 7.37103 14.0818 7.37103C15.7081 7.37103 16.311 8.75916 16.311 9.63301V9.80459L16.1523 9.83713C12.2095 10.5558 10.0595 14.3611 10.0595 16.1167C10.0595 17.8724 11.5034 19.375 13.2804 19.375C15.359 19.375 17.9293 17.5458 18.3419 12.4013L18.3578 12.2136H20V9.83737H18.3498V9.83713ZM16.1998 12.4746C15.8826 15.5531 14.3513 16.9904 13.4232 16.9904C13.0027 16.9904 12.4158 16.631 12.4158 15.9615C12.4158 15.2104 13.5026 12.932 15.946 12.2543L16.2316 12.1808L16.1998 12.4748V12.4746Z" },
     },
+    gemini: {
+      title: 'Gemini',
+      // Вход в Google идёт через `accounts.google.com/ServiceLogin`; `continue` ведёт на `gemini.google.com` после входа.
+      login: 'https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fgemini.google.com%2F&hl=en',
+      // Сессия — ВСЕ cookie домена `google.com`: у Google нет одной cookie сессии, вход несут SID / HSID / APISID
+      // вместе, и принимается только весь пакет. Домен без точки — браузер отдаёт и поддомены, так что сюда
+      // попадут и `accounts.google.com`, и `.google.com`, и остальные.
+      // ⚠️⚠️ «Вошли» — ВСЕ три имени из `loginNames`, на `.google.com` и по пути `/`, с непустым значением: ровно то,
+      // чего требует приём заказа на сайте (формат `google-cookie-export/v1`). Хватило бы одной — окно говорило бы
+      // «Передать», а заказ принял бы 422 «вход не выполнен».
+      // ⚠️⚠️ SID, HSID и APISID у Google без пометки Secure, а браузер отдаёт расширению такие cookie только при
+      // доступе к адресу `http://*.google.com/*` (не только `https://`): без него в пакете их нет, и сессия
+      // выходит «без входа» — проверено живьём в Chrome 147 (`tests/build.test.mjs`: оба адреса — в обоих манифестах).
+      // ⚠️ `cookies-all` — отдельный тип: быстрое чтение по cookie для «вошли / не вошли», а в саму сессию (по нажатию)
+      // `reader.session` собирает весь набор в формате приёма заказа с почтой аккаунта внутри.
+      session: { type: 'cookies-all', domain: 'google.com', loginNames: ['SID', 'HSID', 'APISID'] },
+      // Почта аккаунта — страницей `myaccount.google.com/?authuser=0`: это HTML, в нём `WIZ_global_data.oPEP7c` — выбранная
+      // почта (одна). JSON-ручки у Google для этого нет. Полный адрес уходит в сессию по нажатию, в окно — под маской.
+      account: { type: 'account-page', url: 'https://myaccount.google.com/?authuser=0', read: googleEmail },
+      // Тариф не читаем: тариф Google AI (Pro, AI Ultra) лежит за отдельной страницей `gemini.google.com/app/subscriptions`,
+      // доступа к ней в заявленном виде мало — без него чип врал бы. Чипа тарифа у Gemini нет.
+      // ⚠️⚠️ «Скопировать» у Gemini НЕТ (`copy: false`): в буфер обмена лёг бы весь вход в Google целиком, а вставить его
+      // некуда — вручную сессию этого сервиса не передают, заказ принимает её только от расширения. Строка в списке
+      // окна остаётся (знак, название, почта под маской), кнопки у неё нет, а фон окну такую сессию не отдаёт
+      // (`canCopy`, `router.js`). «Передать сессию» на странице заказа работает как у остальных.
+      copy: false,
+      tint: ['#5B8DEF', '#6A3FC4'],
+      // Знак — тот же, что на сайте магазина (simple-icons googlegemini, четырёхлучевая звезда).
+      mark: { vb: "0 0 24 24", d: "M11.04 19.32Q12 21.51 12 24q0-2.49.93-4.68.96-2.19 2.58-3.81t3.81-2.55Q21.51 12 24 12q-2.49 0-4.68-.93a12.3 12.3 0 0 1-3.81-2.58 12.3 12.3 0 0 1-2.58-3.81Q12 2.49 12 0q0 2.49-.96 4.68-.93 2.19-2.55 3.81a12.3 12.3 0 0 1-3.81 2.58Q2.49 12 0 12q2.49 0 4.68.96 2.19.93 3.81 2.55t2.55 3.81" },
+    },
   }
 
   /** Порядок показа в списке окна. */
-  const ORDER = ['claude', 'chatgpt', 'grok', 'higgsfield']
+  const ORDER = ['claude', 'chatgpt', 'grok', 'higgsfield', 'gemini']
 
   /**
    * Чья это cookie сессии: сервис, у которого изменение cookie `name` на сайте `domain` значит «вошёл / вышел», или
@@ -156,6 +215,15 @@
     const bare = String(domain || '').replace(/^\./, '')
     for (const id of ORDER) {
       const session = SERVICES[id].session
+      // У сервиса на пачке cookie домена (Gemini) «вход / выход» слышим по именам, которые у Google значат вход
+      // (`loginNames`): одно из них пришло или ушло — остальные cookie меняются постоянно и к входу не относятся,
+      // следить за всей пачкой нельзя.
+      if (session.type === 'cookies-all') {
+        const host = session.domain
+        if (bare !== host && !bare.endsWith('.' + host)) continue
+        if ((session.loginNames || []).includes(String(name || ''))) return id
+        continue
+      }
       const host = new URL(session.url).hostname
       if (bare !== host && !bare.endsWith('.' + host)) continue
       // У сервиса с отметкой выхода (`signedOut`) перемена этой отметки — тоже «вошёл / вышел».
@@ -179,7 +247,83 @@
     }
   }
 
-  const api = { SERVICES, ORDER, serviceOfCookie, planOf, planLabel }
+  /**
+   * Пачка cookie у сервиса `cookies-all` читается как «вошёл»: ВСЕ имена входа (`loginNames`: SID, HSID, APISID) на
+   * `.google.com` по пути `/` с непустым значением. Нет хотя бы одного — «не вошли»: приём заказа такой пакет отвергнет.
+   * Домен — именно с точкой (cookie на весь `google.com`, а не только на один хост): так же проверяет и приём.
+   */
+  function signedInByCookies(service, cookies) {
+    const spec = SERVICES[service]
+    if (!spec || spec.session.type !== 'cookies-all') return null
+    const names = spec.session.loginNames || []
+    if (!names.length) return false
+    const domain = '.' + spec.session.domain
+    const have = new Set()
+    for (const c of cookies || []) {
+      if (!c || typeof c.value !== 'string' || !c.value) continue
+      if (c.path !== '/') continue
+      if (String(c.domain || '').toLowerCase() !== domain) continue
+      have.add(c.name)
+    }
+    return names.every((name) => have.has(name))
+  }
+
+  /**
+   * Собрать сессию в формате `google-cookie-export/v1`: отсортированный массив cookie домена, строго те поля, которые
+   * проверяет приём заказа, обязательная почта аккаунта, время выгрузки и версия расширения. Пустой список cookie или нет
+   * почты — `null`: такой пакет всё равно отвергнут.
+   * `opts.nowSec` — «сейчас» в секундах (для просроченных cookie и `exported_at`), `opts.version` — версия расширения.
+   */
+  function googleExport(email, cookies, opts) {
+    if (!validEmail(email)) return null
+    const given = opts || {}
+    const now = Number.isFinite(given.nowSec) ? given.nowSec : Date.now() / 1000
+    const sameSites = { no_restriction: 'None', lax: 'Lax', strict: 'Strict' }
+    const list = []
+    for (const c of cookies || []) {
+      if (!c || typeof c.name !== 'string' || typeof c.value !== 'string') continue
+      const domain = String(c.domain || '')
+      const bare = domain.replace(/^\./, '').toLowerCase()
+      if (bare !== 'google.com' && !bare.endsWith('.google.com')) continue
+      const path = typeof c.path === 'string' && c.path ? c.path : '/'
+      if (!path.startsWith('/')) continue
+      const session = c.session === true || c.expirationDate === undefined
+      if (!session && (!Number.isFinite(c.expirationDate) || c.expirationDate <= now)) continue
+      const out = {
+        name: c.name,
+        value: c.value,
+        domain,
+        path,
+        secure: c.secure === true,
+        httpOnly: c.httpOnly === true,
+        session,
+        expires: session ? -1 : c.expirationDate,
+      }
+      if (c.sameSite && sameSites[c.sameSite]) out.sameSite = sameSites[c.sameSite]
+      list.push(out)
+    }
+    if (!list.length) return null
+    list.sort((a, b) => `${a.domain}\n${a.path}\n${a.name}`.localeCompare(`${b.domain}\n${b.path}\n${b.name}`))
+    return {
+      format: 'google-cookie-export/v1',
+      source: 'google-cookie-exporter',
+      email,
+      exported_at: new Date(now * 1000).toISOString(),
+      exporter_version: typeof given.version === 'string' && given.version ? given.version : '0',
+      cookies: list,
+    }
+  }
+
+  /**
+   * Можно ли окну класть сессию сервиса в буфер обмена («Скопировать»). Нет — у сервиса с `copy: false` (Gemini):
+   * его сессию передают только в заказ, на странице заказа. Неизвестное имя — тоже нет.
+   */
+  function canCopy(service) {
+    const spec = Object.prototype.hasOwnProperty.call(SERVICES, service) ? SERVICES[service] : null
+    return Boolean(spec) && spec.copy !== false
+  }
+
+  const api = { SERVICES, ORDER, serviceOfCookie, planOf, planLabel, validEmail, googleEmail, signedInByCookies, googleExport, canCopy }
   root.AstrumServices = api
   if (typeof module !== 'undefined' && module.exports) module.exports = api
 })(typeof globalThis !== 'undefined' ? globalThis : self)

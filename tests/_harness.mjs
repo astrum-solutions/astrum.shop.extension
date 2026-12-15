@@ -18,6 +18,39 @@ export function manifestOf(target = 'chrome') {
   return JSON.parse(readFileSync(join(ROOT, `manifest.${target}.json`), 'utf8'))
 }
 
+/** Подходит ли адрес под шаблон доступа манифеста (`https://*.google.com/*`): схема, хост (`*.` — сам и поддомены), путь. */
+export function matchesPattern(pattern, url) {
+  const m = /^(https?|\*):\/\/(\*|\*\.[^/*]+|[^/*]+)(\/.*)$/.exec(pattern)
+  if (!m) return false
+  const u = new URL(url)
+  const scheme = u.protocol.replace(':', '')
+  if (m[1] !== '*' && m[1] !== scheme) return false
+  const host = m[2]
+  if (host.startsWith('*.')) {
+    const base = host.slice(2)
+    if (u.hostname !== base && !u.hostname.endsWith('.' + base)) return false
+  } else if (host !== '*' && u.hostname !== host) {
+    return false
+  }
+  const path = m[3].replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')
+  return new RegExp('^' + path + '$').test(u.pathname + u.search)
+}
+
+/**
+ * Какие cookie браузер отдаст расширению по `cookies.getAll({ domain })`: только те, чей адрес — схема по пометке
+ * Secure (с ней `https`, без неё `http`), хост и путь самой cookie — подходит под `host_permissions` манифеста.
+ * ⚠️ Проверено живьём в Chrome 147 (чистый профиль, три пробных расширения): при одном `https://*.google.com/*`
+ * cookie без Secure (у Google это SID, HSID, APISID) в ответ не попадают, а с `http://*.google.com/*` рядом — попадают.
+ * Подставной браузер повторяет это правило по НАСТОЯЩЕМУ манифесту: уберут `http://…` из него — тесты Gemini покраснеют.
+ */
+export function visibleCookies(manifest, cookies) {
+  return (cookies || []).filter((c) => {
+    const host = String(c.domain || '').replace(/^\./, '')
+    const url = `${c.secure ? 'https' : 'http'}://${host}${c.path || '/'}`
+    return (manifest.host_permissions || []).some((pattern) => matchesPattern(pattern, url))
+  })
+}
+
 /** Выполнить файлы `src/` в области `context` по порядку, как их подключает манифест. */
 export function load(context, files) {
   vm.createContext(context)
