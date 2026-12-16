@@ -104,12 +104,32 @@
     return serviceOrNull(service) !== null && service === wants && stage === 'need'
   }
 
-  /** Адрес страницы заказа на сайте: `/order/<id заказа>`. */
-  const ORDER_PATH = /^\/order\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i
+  const UUID = '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'
 
-  /** Id заказа по адресу его страницы на сайте (строчными); не страница заказа — `null`. */
-  function orderIdOf(pathname) {
-    const found = typeof pathname === 'string' ? ORDER_PATH.exec(pathname) : null
+  /** Адрес страницы заказа на сайте: `/order/<id заказа>`. */
+  const ORDER_PATH = new RegExp('^/order/' + UUID + '/?$', 'i')
+
+  /**
+   * Поддомен страницы активации по ключу (`activate.astrum.shop`): подписку продал другой магазин ключом, а включает её
+   * наш магазин. У каждой попытки активации своя страница — `/a/<id попытки>`; попытка — такой же заказ, и о заказе со
+   * страниц этого поддомена расширение слушает только по этому адресу. Поле для ключа, окно на сайте другого магазина и
+   * демо там же — не заказ.
+   */
+  const ACTIVATION_HOST_PREFIX = 'activate.'
+  const ACTIVATION_PATH = new RegExp('^/a/' + UUID + '/?$', 'i')
+
+  /** Хост страницы — поддомен активации (`activate.astrum.shop`). */
+  function isActivationHost(hostname) {
+    return typeof hostname === 'string' && hostname.toLowerCase().startsWith(ACTIVATION_HOST_PREFIX)
+  }
+
+  /**
+   * Id заказа по адресу его страницы (строчными); не страница заказа — `null`. На сайте магазина — `/order/<id>`, на
+   * поддомене активации — `/a/<id>`, и только там: путь другого хоста не в счёт. Хост не назван — сайт магазина.
+   */
+  function orderIdOf(pathname, hostname) {
+    const path = isActivationHost(hostname) ? ACTIVATION_PATH : ORDER_PATH
+    const found = typeof pathname === 'string' ? path.exec(pathname) : null
     return found ? found[1].toLowerCase() : null
   }
 
@@ -139,16 +159,17 @@
   /**
    * Что страница рассказала о заказе (`hello`), — как это понимает расширение: `{ id, wants, stage, order }`.
    *
-   * ⚠️⚠️ Слушаем рассказ ТОЛЬКО на странице заказа (`/order/<id>`) и только о заказе из её адреса: страница
-   * называет id заказа сама, и он обязан совпасть с адресом. Номер для окна считаем по адресу.
+   * ⚠️⚠️ Слушаем рассказ ТОЛЬКО на странице заказа (`/order/<id>`; на поддомене активации — `/a/<id>`, `orderIdOf`) и
+   * только о заказе из её адреса: страница называет id заказа сама, и он обязан совпасть с адресом. Номер для окна
+   * считаем по адресу. `hostname` — хост страницы, на которой работает скрипт расширения (его не подделать).
    * Со слов страницы «заказом» однажды стал пример «Как это работает» на главной (10.11.2026, до публикации): он
    * рисует ту же форму заказа, рассказал о «заказе» без номера, и «Передать сессию» в окне расширения положила
    * настоящую сессию в этот пример. Расширение обновляется через магазин за дни, страница сайта — за минуты: ошибку
    * страницы оно обязано пережить само.
    * Незнакомый сервис или этап — тоже не заказ: окну нечего показать, кнопке нечего передавать.
    */
-  function heard(data, pathname) {
-    const id = orderIdOf(pathname)
+  function heard(data, pathname, hostname) {
+    const id = orderIdOf(pathname, hostname)
     const order = id && data && typeof data === 'object' && data.order && typeof data.order === 'object' ? data.order : null
     if (!order || typeof order.id !== 'string' || order.id.toLowerCase() !== id) return NO_ORDER
     const wants = serviceOrNull(data.wants)
@@ -295,6 +316,7 @@
     mayServe,
     handoffTarget,
     mayHandoff,
+    isActivationHost,
     orderIdOf,
     orderNoOf,
     cleanOrder,

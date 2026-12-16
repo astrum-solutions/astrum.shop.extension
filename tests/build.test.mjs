@@ -13,6 +13,8 @@ const S = require('../src/services.js')
 const P = require('../src/protocol.js')
 
 const SITE = 'https://astrum.shop/*'
+/** Поддомен страницы активации по ключу: подписку продал другой магазин ключом, включаем её мы. */
+const ACTIVATE = 'https://activate.astrum.shop/*'
 const sources = readdirSync(SRC).filter((f) => f.endsWith('.js'))
 const code = (file) => readFileSync(join(SRC, file), 'utf8')
 /** Код без комментариев: построчных и блочных. */
@@ -30,7 +32,7 @@ for (const target of ['chrome', 'firefox']) {
     assert.equal(manifest.optional_host_permissions, undefined)
     assert.equal(manifest.host_permissions.some((h) => /anthropic|t\.me/.test(h)), false)
     // Сайты из таблицы сервисов и наш — ровно этот набор: лишний сайт — лишний доступ к чужим cookie.
-    const wanted = new Set(['https://astrum.shop/*'])
+    const wanted = new Set([SITE, ACTIVATE])
     for (const id of S.ORDER) {
       const spec = S.SERVICES[id]
       if (spec.session.type === 'cookies-all') {
@@ -58,8 +60,10 @@ for (const target of ['chrome', 'firefox']) {
       })
       assert.ok(okId, `${h}: wildcard не для cookies-all`)
     }
-    // Скрипт страницы — только на нашем сайте.
-    assert.deepEqual(manifest.content_scripts.map((cs) => cs.matches), [[SITE]])
+    // Скрипт страницы — только на наших сайтах: витрина и поддомен активации; только верхний кадр (вложенный — окно
+    // магазина-партнёра на его сайте, там сессии не бывает).
+    assert.deepEqual(manifest.content_scripts.map((cs) => cs.matches), [[SITE, ACTIVATE]])
+    assert.equal(manifest.content_scripts.some((cs) => cs.all_frames || cs.match_origin_as_fallback || cs.match_about_blank), false)
     assert.equal(manifest.externally_connectable, undefined)
   })
 
@@ -67,14 +71,18 @@ for (const target of ['chrome', 'firefox']) {
     const prod = buildManifest(manifestOf(target))
     assert.equal(JSON.stringify(prod).includes('localhost'), false)
     const dev = buildManifest(manifestOf(target), { dev: true })
-    assert.ok(dev.host_permissions.includes('http://localhost:3000/*'))
-    assert.ok(dev.content_scripts[0].matches.includes('http://localhost:3000/*'))
+    for (const local of ['http://localhost:3000/*', 'http://activate.localhost:3000/*']) {
+      assert.ok(dev.host_permissions.includes(local), local)
+      assert.ok(dev.content_scripts[0].matches.includes(local), local)
+    }
   })
 
   test(`${target}: «только Скопировать» — без скрипта страницы, без доступа к нашему сайту и без activeTab`, () => {
     const manifest = buildManifest(manifestOf(target), { copyOnly: true })
     assert.equal(manifest.content_scripts, undefined)
     assert.equal(manifest.host_permissions.includes(SITE), false)
+    assert.equal(manifest.host_permissions.includes(ACTIVATE), false)
+    assert.equal(JSON.stringify(manifest).includes('astrum.shop/*'), false)
     // Запасная сборка — самый узкий набор прав: окна для страницы проверки в ней нет (адрес вкладки не виден).
     assert.deepEqual(manifest.permissions, ['cookies'])
     assert.equal(manifest.permissions.includes('activeTab'), false)
@@ -286,6 +294,32 @@ test('оба манифеста — одна версия и одно описа
   assert.match(chrome.description, /проверку личности Claude/)
   // Краткое описание карточки — из манифеста.
   assert.ok(readFileSync(join(ROOT, 'store', 'listing.md'), 'utf8').includes(chrome.description), 'в карточке не то краткое описание')
+})
+
+// Магазин отклоняет описание за «ключевые слова» («Спам и размещение в магазине», отказ Yellow Argon 15.12.2026: описание
+// 1.3.0 называло шесть сайтов списком). Его правило: сайтов и брендов перечнем — не больше пяти, одно слово — меньше пяти
+// раз. Поэтому адресов сайтов в описании нет (полный список — в PRIVACY.md по ссылке), перечень названий — не длиннее
+// пяти, и ни одно слово (по первым пяти буквам; служебные не в счёт) не повторено пять раз. Ссылки не в счёт.
+test('описание в магазине без «ключевых слов»: адресов сайтов нет, перечень — до пяти названий, слово — меньше пяти раз', () => {
+  const listing = readFileSync(join(ROOT, 'store', 'listing.md'), 'utf8')
+  const heading = listing.indexOf('### Подробное описание')
+  const start = listing.indexOf('```text\n', heading) + '```text\n'.length
+  const text = listing.slice(start, listing.indexOf('\n```', start))
+  assert.ok(heading > 0 && text.length > 1000, 'подробное описание не найдено')
+  const prose = text.replace(/https?:\/\/\S+/g, '')
+  const sites = new Set((prose.match(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:ai|com|shop|io|net|org)\b/gi) || []).map((s) => s.toLowerCase()))
+  assert.deepEqual([...sites], ['astrum.shop'], `в описании адреса сайтов: ${[...sites].join(', ')}`)
+  for (const list of prose.match(/[A-Z][\w.-]*(?:,\s*[A-Z][\w.-]*)+(?:,?\s+(?:или|и|or|and)\s+[A-Z][\w.-]*)?/g) || []) {
+    assert.ok(list.split(/,\s*|\s+(?:или|и|or|and)\s+/).length <= 5, `перечень длиннее пяти: ${list}`)
+  }
+  const SERVICE_WORDS = new Set(['тольк', 'котор', 'чтобы'])
+  const stems = new Map()
+  for (const word of prose.toLowerCase().match(/[a-zа-яё]{5,}/g)) {
+    const stem = word.slice(0, 5)
+    if (!SERVICE_WORDS.has(stem)) stems.set(stem, (stems.get(stem) || 0) + 1)
+  }
+  const repeated = [...stems].filter(([, n]) => n >= 5)
+  assert.deepEqual(repeated, [], `слова повторены пять раз и больше: ${repeated.map(([stem, n]) => `${stem}… ${n}`).join(', ')}`)
 })
 
 test('у чужой вкладки расширение читает только адрес: два запроса к вкладкам, скрипты — только на нашем сайте', () => {

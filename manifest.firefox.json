@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "astrum.shop",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Передаёт сессию Claude, ChatGPT, Grok, Higgsfield, Gemini в заказ astrum.shop; поможет пройти проверку личности Claude.",
   "homepage_url": "https://github.com/astrum-solutions/astrum.shop.extension",
   "icons": {
@@ -23,10 +23,10 @@
     "scripts": ["protocol.js", "services.js", "reader.js", "router.js", "background.js"]
   },
   "permissions": ["activeTab", "cookies", "scripting"],
-  "host_permissions": ["https://claude.ai/*", "https://chatgpt.com/*", "https://grok.com/*", "https://higgsfield.ai/*", "http://*.google.com/*", "https://*.google.com/*", "https://astrum.shop/*"],
+  "host_permissions": ["https://claude.ai/*", "https://chatgpt.com/*", "https://grok.com/*", "https://higgsfield.ai/*", "http://*.google.com/*", "https://*.google.com/*", "https://astrum.shop/*", "https://activate.astrum.shop/*"],
   "content_scripts": [
     {
-      "matches": ["https://astrum.shop/*"],
+      "matches": ["https://astrum.shop/*", "https://activate.astrum.shop/*"],
       "js": ["protocol.js", "content.js"],
       "run_at": "document_start"
     }

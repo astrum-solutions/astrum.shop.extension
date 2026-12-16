@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
-import { EXT_ID, ORDER_ID, ORDER_NO, ORDER_PATH, SITE } from './_harness.mjs'
+import { ATTEMPT_PATH, EXT_ID, ORDER_ID, ORDER_NO, ORDER_PATH, SITE } from './_harness.mjs'
 
 const require = createRequire(import.meta.url)
 const P = require('../src/protocol.js')
@@ -27,6 +27,19 @@ test('чужому сайту, чужому расширению и вложен
   assert.equal(P.mayServe(ourTab({ url: 'not a url' }), EXT_ID, ORIGINS, POPUP), false)
   assert.equal(P.mayServe({ id: EXT_ID, url: `chrome-extension://${EXT_ID}/other.html` }, EXT_ID, ORIGINS, POPUP), false)
   assert.equal(P.mayServe(null, EXT_ID, ORIGINS, POPUP), false)
+})
+
+// Поддомен активации по ключу — наш сайт из манифеста: его скрипту фон отвечает, но тоже только в верхнем кадре. Окно
+// магазина-партнёра на его сайте — вложенный кадр, и в нём сессии нет (`frameId` не 0).
+test('поддомен активации — наш сайт из манифеста, и тоже только верхний кадр', () => {
+  const origins = P.originsOf(['https://astrum.shop/*', 'https://activate.astrum.shop/*'])
+  assert.deepEqual(origins, ['https://astrum.shop', 'https://activate.astrum.shop'])
+  const attemptTab = ourTab({ url: `https://activate.astrum.shop${ATTEMPT_PATH}` })
+  assert.equal(P.senderKind(attemptTab, EXT_ID, origins, POPUP), 'page')
+  assert.equal(P.senderKind({ ...attemptTab, frameId: 2 }, EXT_ID, origins, POPUP), null)
+  assert.equal(P.senderKind(ourTab({ url: `https://activate.astrum.shop.evil.example${ATTEMPT_PATH}` }), EXT_ID, origins, POPUP), null)
+  assert.equal(P.senderKind(ourTab({ url: `https://evilactivate.astrum.shop${ATTEMPT_PATH}` }), EXT_ID, origins, POPUP), null)
+  assert.equal(P.senderKind(ourTab({ url: `http://activate.astrum.shop${ATTEMPT_PATH}` }), EXT_ID, origins, POPUP), null)
 })
 
 test('фон различает, кто спрашивает: своё окно или скрипт страницы', () => {
@@ -91,6 +104,43 @@ test('страница заказа — по адресу: заказ и его 
   assert.equal(P.orderNoOf(ORDER_ID), ORDER_NO)
   assert.equal(P.orderNoOf('5bcc256c-3e9f-5002-aec0-7a79364fba47'), '5BCC256C')
   assert.equal(P.orderNoOf(null), '')
+})
+
+// Поддомен активации по ключу (подписку продал другой магазин ключом): страница попытки — `/a/<id>`, и только на нём.
+// Путь чужого хоста не в счёт: `/order/<id>` на поддомене и `/a/<id>` на сайте магазина — не заказ.
+test('страница попытки активации по ключу — `/a/<id>` и только на поддомене активации', () => {
+  const ACTIVATE = 'activate.astrum.shop'
+  const SITE_HOST = 'astrum.shop'
+  assert.equal(P.isActivationHost(ACTIVATE), true)
+  assert.equal(P.isActivationHost('ACTIVATE.astrum.shop'), true)
+  assert.equal(P.isActivationHost('activate.localhost'), true)
+  for (const host of [SITE_HOST, 'localhost', 'notactivate.astrum.shop', 'activateastrum.shop', '', null, undefined, 7]) {
+    assert.equal(P.isActivationHost(host), false, String(host))
+  }
+  assert.equal(P.orderIdOf(ATTEMPT_PATH, ACTIVATE), ORDER_ID)
+  assert.equal(P.orderIdOf(`/a/${ORDER_ID.toUpperCase()}/`, ACTIVATE), ORDER_ID)
+  assert.equal(P.orderIdOf(ORDER_PATH, SITE_HOST), ORDER_ID)
+  // Хост не назван — сайт магазина.
+  assert.equal(P.orderIdOf(ATTEMPT_PATH), null)
+  // Путь чужого хоста.
+  assert.equal(P.orderIdOf(ORDER_PATH, ACTIVATE), null)
+  assert.equal(P.orderIdOf(ATTEMPT_PATH, SITE_HOST), null)
+  // Поле для ключа, окно на сайте другого магазина, демо, внутренний адрес карточки — не заказ.
+  for (const path of ['/', '/embed', '/demo', '/demo/embed', `/activate/a/${ORDER_ID}`, `/a/${ORDER_ID}/embed`, '/a/4bb3d68b', `/x/a/${ORDER_ID}`]) {
+    assert.equal(P.orderIdOf(path, ACTIVATE), null, path)
+  }
+  const hello = { wants: 'gemini', stage: 'need', order: { id: ORDER_ID, title: 'Gemini Pro', plan: 'Pro', eta: '' } }
+  assert.deepEqual(P.heard(hello, ATTEMPT_PATH, ACTIVATE), {
+    id: ORDER_ID,
+    wants: 'gemini',
+    stage: 'need',
+    order: { no: ORDER_NO, title: 'Gemini Pro', plan: 'Pro', eta: '' },
+  })
+  assert.equal(P.heard(hello, '/', ACTIVATE), P.NO_ORDER)
+  assert.equal(P.heard(hello, '/embed', ACTIVATE), P.NO_ORDER)
+  assert.equal(P.heard(hello, ORDER_PATH, ACTIVATE), P.NO_ORDER)
+  assert.equal(P.heard(hello, ATTEMPT_PATH, SITE_HOST), P.NO_ORDER)
+  assert.equal(P.heard({ ...hello, order: { ...hello.order, id: '5bcc256c-3e9f-5002-aec0-7a79364fba47' } }, ATTEMPT_PATH, ACTIVATE), P.NO_ORDER)
 })
 
 test('рассказ о заказе расширение слушает только на странице заказа и только о заказе из её адреса', () => {

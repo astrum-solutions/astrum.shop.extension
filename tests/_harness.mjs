@@ -13,6 +13,9 @@ export const SITE = 'https://astrum.shop'
 export const ORDER_ID = '4bb3d68b-0000-4000-8000-000000000000'
 export const ORDER_PATH = `/order/${ORDER_ID}`
 export const ORDER_NO = '4BB3D68B'
+/** Поддомен страницы активации по ключу и страница попытки на нём (попытка активации — такой же заказ). */
+export const ACTIVATE_SITE = 'https://activate.astrum.shop'
+export const ATTEMPT_PATH = `/a/${ORDER_ID}`
 
 export function manifestOf(target = 'chrome') {
   return JSON.parse(readFileSync(join(ROOT, `manifest.${target}.json`), 'utf8'))
@@ -96,7 +99,7 @@ export function mountContent({ background, origin = SITE, path = ORDER_PATH, clo
   const emit = (bag, type, event) => (bag[type] || []).slice().forEach((fn) => fn(event))
   const attrs = {}
   const window = {
-    location: { origin, pathname: path },
+    location: { origin, hostname: new URL(origin).hostname, pathname: path },
     addEventListener: on(listeners.window),
     removeEventListener: off(listeners.window),
     postMessage: (data, targetOrigin) => posted.push({ data, targetOrigin }),
@@ -173,11 +176,12 @@ export function mountContent({ background, origin = SITE, path = ORDER_PATH, clo
       window.location.pathname = next
     },
     /**
-     * Страница рассказывает о заказе. Как настоящая страница заказа, она называет id заказа из своего адреса; тест
+     * Страница рассказывает о заказе. Как настоящая страница заказа (или попытки активации), она называет id заказа из
+     * своего адреса; тест
      * задаёт `order.id` сам, когда проверяет расхождение (на не-заказе по умолчанию — `ORDER_ID`).
      */
     hello: (payload) => {
-      const here = /^\/order\/([^/]+)$/.exec(window.location.pathname)
+      const here = /^\/(?:order|a)\/([^/]+)$/.exec(window.location.pathname)
       const order = payload.wants && payload.order !== null ? { id: here ? here[1] : ORDER_ID, ...payload.order } : payload.order
       emit(listeners.window, 'message', { source: window, origin, data: { astrum: 'astrum-page', type: 'hello', ...payload, order } })
     },

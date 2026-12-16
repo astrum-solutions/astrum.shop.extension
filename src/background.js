@@ -71,7 +71,8 @@ if (typeof importScripts === 'function') importScripts('protocol.js', 'services.
 
   // Установили или обновили — подключаем скрипт к уже открытым страницам сайта: без этого страница заказа не узнала
   // бы о расширении до перезагрузки, а после обновления осталась бы со старым скриптом, у которого связь с фоном
-  // оборвана. После установки ещё и возвращаем человека на вкладку заказа: из магазина он попал бы на неё не сразу.
+  // оборвана. После установки ещё и возвращаем человека на вкладку заказа (или активации по ключу): из магазина
+  // расширений он попал бы на неё не сразу.
   api.runtime.onInstalled.addListener(async (details) => {
     const installed = details.reason === 'install'
     if ((!installed && details.reason !== 'update') || !CONTENT_FILES.length) return
@@ -84,9 +85,12 @@ if (typeof importScripts === 'function') importScripts('protocol.js', 'services.
       }
     }
     if (!installed) return
+    // Страница заказа — тем же правилом, что у скрипта страницы (`protocol.orderIdOf`): `/order/<id>` на сайте магазина,
+    // `/a/<id>` на поддомене активации по ключу. Главная, каталог и поле для ключа — не она.
     const order = tabs.find((tab) => {
       try {
-        return new URL(tab.url).pathname.startsWith('/order/')
+        const url = new URL(tab.url)
+        return P.orderIdOf(url.pathname, url.hostname) !== null
       } catch {
         return false
       }

@@ -1,7 +1,7 @@
 // Скрипт страницы заказа: когда он кладёт сессию в страницу, а когда молчит.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { EXT_ID, ORDER_ID, ORDER_NO, SITE, manifestOf, mountContent, plain, settle } from './_harness.mjs'
+import { ACTIVATE_SITE, ATTEMPT_PATH, EXT_ID, ORDER_ID, ORDER_NO, SITE, manifestOf, mountContent, plain, settle } from './_harness.mjs'
 
 const SESSION = 'sk-ant-sid01-' + 'B'.repeat(40)
 /** Номер версии — из манифеста: его поднимают перед каждой подачей в магазин, тесты за ним не переписываются. */
@@ -313,6 +313,47 @@ test('страница заказа рассказала о ДРУГОМ зак�
   page.click({ service: 'claude' })
   await settle()
   assert.equal(page.delivered.length, 1)
+})
+
+// Подписку продал другой магазин ключом — клиент включает её на поддомене активации, и попытка активации там — такой же
+// заказ: страница `/a/<id попытки>`. Поле для ключа на главной поддомена, путь витрины на нём и путь попытки на витрине —
+// не заказ (`protocol.orderIdOf`).
+test('поддомен активации по ключу: на странице попытки `/a/<id>` сессия идёт по нажатию, на прочих его страницах — нет', async () => {
+  const GOOGLE = JSON.stringify({ format: 'google-cookie-export/v1', cookies: [{ name: 'SID', value: 'x'.repeat(20) }] })
+  const google = (message) => {
+    if (message.type === 'status') return { services: { gemini: { signedIn: true, account: 'alex•••@gmail.com' } } }
+    if (message.type === 'session') return message.service === 'gemini' ? { ok: true, value: GOOGLE } : { ok: false, code: 'signed_out' }
+    if (message.type === 'account') return { account: 'alex•••@gmail.com' }
+    return null
+  }
+  const hello = { wants: 'gemini', stage: 'need', order: { title: 'Gemini Pro', plan: 'Pro' } }
+  for (const [origin, path] of [
+    [ACTIVATE_SITE, '/'],
+    [ACTIVATE_SITE, '/embed'],
+    [ACTIVATE_SITE, `/order/${ORDER_ID}`],
+    [SITE, ATTEMPT_PATH],
+  ]) {
+    const page = mountContent({ background: google, origin, path })
+    page.hello(hello)
+    await settle()
+    assert.deepEqual(plain(await page.fromExtension({ type: 'order?' })), { wants: null, stage: null, order: null }, origin + path)
+    page.click({ service: 'gemini' })
+    await settle()
+    assert.equal(page.delivered.length, 0, origin + path)
+    assert.equal(page.sent.some((m) => m.type === 'session'), false, origin + path)
+  }
+  // Страница попытки: рассказ слушаем, сессия — по настоящему нажатию; сообщения — только своему адресу.
+  const page = mountContent({ background: google, origin: ACTIVATE_SITE, path: ATTEMPT_PATH })
+  page.hello(hello)
+  await settle()
+  assert.deepEqual(plain(await page.fromExtension({ type: 'order?' })), { wants: 'gemini', stage: 'need', order: { no: ORDER_NO, title: 'Gemini Pro', plan: 'Pro', eta: '' } })
+  page.click({ service: 'gemini', trusted: false })
+  await settle()
+  assert.equal(page.delivered.length, 0)
+  page.click({ service: 'gemini' })
+  await settle()
+  assert.deepEqual(plain(page.delivered), [{ service: 'gemini', value: GOOGLE }])
+  assert.ok(page.posted.every((p) => p.targetOrigin === ACTIVATE_SITE))
 })
 
 test('сайт сменил страницу без перезагрузки: с главной на заказ — слушаем, с заказа — перестаём', async () => {

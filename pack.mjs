@@ -1,11 +1,11 @@
 // Сборка расширения: `node pack.mjs [chrome|firefox] [--dev] [--copy-only] [--zip]`.
 //
 // Исходники (`src/`) работают как есть — сборка только кладёт их рядом с нужным манифестом в `dist/<браузер>/`.
-//  • `--dev` — добавляет локальный сайт разработчика (localhost:3000) к адресам сайта: папку подключают в браузере
-//    «распакованной».
+//  • `--dev` — добавляет локальный сайт разработчика (localhost:3000 и его поддомен активации activate.localhost:3000) к
+//    адресам сайта: папку подключают в браузере «распакованной».
 //    ⚠️ В магазин — только сборка БЕЗ `--dev`: лишний адрес в доступах — лишний вопрос модерации.
 //  • `--copy-only` — запасная версия без передачи: расширение только копирует сессию в буфер. Скрипта страницы,
-//    доступа к astrum.shop и прав `scripting` и `activeTab` в ней нет совсем (на случай, если магазин расширений не
+//    доступа к сайтам магазина и прав `scripting` и `activeTab` в ней нет совсем (на случай, если магазин расширений не
 //    пропустит версию с передачей). Окно для страницы проверки личности Claude в ней не показывается: без `activeTab`
 //    адрес вкладки не виден, и окно остаётся списком сервисов.
 //  • `--zip` — архив для загрузки в магазин. ⚠️ Сначала прогоняются тесты (`tests/`): красные — архива нет. Сторож
@@ -17,8 +17,9 @@ import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
-const DEV_SITE = 'http://localhost:3000/*'
-const SITE = 'https://astrum.shop/*'
+/** Сайты магазина: витрина и поддомен страницы активации по ключу. Для разработки — их локальные двойники. */
+const SITES = ['https://astrum.shop/*', 'https://activate.astrum.shop/*']
+const DEV_SITES = ['http://localhost:3000/*', 'http://activate.localhost:3000/*']
 
 /** Манифест сборки из исходного: чистая функция, её же зовут тесты. */
 export function buildManifest(source, { dev = false, copyOnly = false } = {}) {
@@ -26,13 +27,13 @@ export function buildManifest(source, { dev = false, copyOnly = false } = {}) {
   if (copyOnly) {
     delete manifest.content_scripts
     manifest.permissions = manifest.permissions.filter((p) => p !== 'scripting' && p !== 'activeTab')
-    manifest.host_permissions = manifest.host_permissions.filter((h) => h !== SITE)
+    manifest.host_permissions = manifest.host_permissions.filter((h) => !SITES.includes(h))
     return manifest
   }
   if (dev) {
     manifest.name += ' (dev)'
-    manifest.host_permissions = [...manifest.host_permissions, DEV_SITE]
-    manifest.content_scripts = manifest.content_scripts.map((cs) => ({ ...cs, matches: [...cs.matches, DEV_SITE] }))
+    manifest.host_permissions = [...manifest.host_permissions, ...DEV_SITES]
+    manifest.content_scripts = manifest.content_scripts.map((cs) => ({ ...cs, matches: [...cs.matches, ...DEV_SITES] }))
   }
   return manifest
 }
