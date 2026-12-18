@@ -323,7 +323,82 @@
     return Boolean(spec) && spec.copy !== false
   }
 
-  const api = { SERVICES, ORDER, serviceOfCookie, planOf, planLabel, validEmail, googleEmail, signedInByCookies, googleExport, canCopy }
+  // ───── Сведения о браузере (только Claude) ─────
+  //
+  // Вместе с сессией Claude расширение может передать странице заказа ещё и то, что claude.ai сам помечает этот браузер при входе:
+  // идентификаторы устройства, сеанса и аналитики (cookie claude.ai), «подсказку маршрутизации», последнюю организацию и то, что браузер
+  // сам сообщает сайтам, — систему и её версию, архитектуру и разрядность, модель устройства, версию браузера и список его названий.
+  // Магазин использует их только в запросах к вашему аккаунту — чтобы они шли с теми же сведениями, что и ваши. Читаем по нажатию «Передать сессию» и сразу отдаём, не храним.
+  // ⚠️ Отдаём странице ТОЛЬКО если страница сама об этом попросила (`protocol.heard`: `profile`), и никогда — окну расширения.
+
+  /** Cookie claude.ai → имя поля, в котором страница получит значение. Новое имя — сюда, `host_permissions` уже есть. */
+  const CLAUDE_PROFILE_COOKIES = {
+    'anthropic-device-id': 'device_id',
+    activitySessionId: 'activity_session_id',
+    routingHint: 'routing_hint',
+    lastActiveOrg: 'last_active_org',
+    sessionKeyLC: 'session_key_lc',
+    sessionKeyV3LC: 'session_key_v3_lc',
+    ajs_anonymous_id: 'ajs_anonymous_id',
+  }
+  const CLAUDE_PROFILE_URL = 'https://claude.ai'
+
+  /** Знаки, которые допускает значение cookie (RFC 6265): ни пробела, ни кавычки, ни `;`, ни запятой, ни `\`. */
+  const COOKIE_VALUE = /^[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]{1,2048}$/
+
+  /** Значение cookie для передачи — или `null`, если оно пустое, длинное или с чужими знаками. */
+  function profileCookieValue(value) {
+    if (typeof value !== 'string') return null
+    const text = value.trim()
+    return COOKIE_VALUE.test(text) ? text : null
+  }
+
+  /**
+   * Система клиента для сервера: `'Windows'` или `'macOS'`, иначе `null` (для Linux и телефонов у сервера профиля нет —
+   * он берёт свой). `uaPlatform` — `navigator.userAgentData.platform` (Chrome), `navigatorPlatform` — `navigator.platform` (Firefox).
+   */
+  function clientPlatform(uaPlatform, navigatorPlatform) {
+    const ua = typeof uaPlatform === 'string' ? uaPlatform.trim() : ''
+    if (/^windows$/i.test(ua)) return 'Windows'
+    if (/^mac(os)?$/i.test(ua)) return 'macOS'
+    if (ua) return null
+    const nav = typeof navigatorPlatform === 'string' ? navigatorPlatform.trim() : ''
+    if (/^win/i.test(nav)) return 'Windows'
+    if (/^mac/i.test(nav)) return 'macOS'
+    return null
+  }
+
+  /** Строка в кавычках, как браузер пишет подсказки (`"x86"`); внутренние кавычки убираем. */
+  const quoted = (value) => `"${String(value).replace(/["\\\r\n]/g, '')}"`
+
+  /**
+   * Подсказки браузера из `getHighEntropyValues` в виде значений заголовков `sec-ch-ua-*`: архитектура, разрядность, модель,
+   * версия системы, полная версия и список «бренд — версия». Чего нет — того нет в ответе.
+   */
+  function uaHints(high) {
+    const out = {}
+    if (!high || typeof high !== 'object') return out
+    const text = (value) => (typeof value === 'string' ? value : null)
+    const arch = text(high.architecture)
+    if (arch) out.sec_ch_ua_arch = quoted(arch)
+    const bitness = text(high.bitness)
+    if (bitness) out.sec_ch_ua_bitness = quoted(bitness)
+    const model = text(high.model)
+    if (model !== null) out.sec_ch_ua_model = quoted(model)
+    const platformVersion = text(high.platformVersion)
+    if (platformVersion) out.sec_ch_ua_platform_version = quoted(platformVersion)
+    const full = text(high.uaFullVersion)
+    if (full) out.sec_ch_ua_full_version = quoted(full)
+    if (Array.isArray(high.fullVersionList)) {
+      const brands = high.fullVersionList
+        .filter((b) => b && typeof b.brand === 'string' && typeof b.version === 'string' && b.brand && b.version)
+        .map((b) => `${quoted(b.brand)};v=${quoted(b.version)}`)
+      if (brands.length) out.sec_ch_ua_full_version_list = brands.join(', ')
+    }
+    return out
+  }
+
+  const api = { SERVICES, ORDER, serviceOfCookie, planOf, planLabel, validEmail, googleEmail, signedInByCookies, googleExport, canCopy, CLAUDE_PROFILE_COOKIES, CLAUDE_PROFILE_URL, profileCookieValue, clientPlatform, uaHints }
   root.AstrumServices = api
   if (typeof module !== 'undefined' && module.exports) module.exports = api
 })(typeof globalThis !== 'undefined' ? globalThis : self)

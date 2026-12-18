@@ -135,6 +135,7 @@ test('страница попытки активации по ключу — `/a
     wants: 'gemini',
     stage: 'need',
     order: { no: ORDER_NO, title: 'Gemini Pro', plan: 'Pro', eta: '' },
+    profile: false,
   })
   assert.equal(P.heard(hello, '/', ACTIVATE), P.NO_ORDER)
   assert.equal(P.heard(hello, '/embed', ACTIVATE), P.NO_ORDER)
@@ -147,8 +148,8 @@ test('рассказ о заказе расширение слушает тол�
   const hello = { wants: 'chatgpt', stage: 'need', order: { id: ORDER_ID, no: 'FFFFFFFF', title: 'ChatGPT Plus', plan: 'Plus', eta: '' } }
   // Номер — по адресу, а не со слов страницы.
   const order = { no: ORDER_NO, title: 'ChatGPT Plus', plan: 'Plus', eta: '' }
-  assert.deepEqual(P.heard(hello, ORDER_PATH), { id: ORDER_ID, wants: 'chatgpt', stage: 'need', order })
-  assert.deepEqual(P.heard({ ...hello, order: { ...hello.order, id: ORDER_ID.toUpperCase() } }, ORDER_PATH), { id: ORDER_ID, wants: 'chatgpt', stage: 'need', order })
+  assert.deepEqual(P.heard(hello, ORDER_PATH), { id: ORDER_ID, wants: 'chatgpt', stage: 'need', order, profile: false })
+  assert.deepEqual(P.heard({ ...hello, order: { ...hello.order, id: ORDER_ID.toUpperCase() } }, ORDER_PATH), { id: ORDER_ID, wants: 'chatgpt', stage: 'need', order, profile: false })
   // Так настоящая сессия однажды ушла в пример на главной (10.11.2026, до публикации): та же форма заказа, но страница — не заказ.
   assert.equal(P.heard(hello, '/'), P.NO_ORDER)
   assert.equal(P.heard({ ...hello, order: { title: 'ChatGPT Plus', plan: 'Plus' } }, '/'), P.NO_ORDER)
@@ -165,13 +166,14 @@ test('рассказ о заказе расширение слушает тол�
   assert.equal(P.heard({ wants: null, stage: null, order: null }, ORDER_PATH), P.NO_ORDER)
   assert.equal(P.heard(null, ORDER_PATH), P.NO_ORDER)
   assert.equal(P.heard('chatgpt', ORDER_PATH), P.NO_ORDER)
-  assert.deepEqual({ ...P.NO_ORDER }, { id: null, wants: null, stage: null, order: null })
+  assert.deepEqual({ ...P.NO_ORDER }, { id: null, wants: null, stage: null, order: null, profile: false })
   // Подписей страница не дала — заказ всё равно заказ: номер у него есть.
   assert.deepEqual(P.heard({ wants: 'claude', stage: 'running', order: { id: ORDER_ID } }, ORDER_PATH), {
     id: ORDER_ID,
     wants: 'claude',
     stage: 'running',
     order: { no: ORDER_NO, title: '', plan: '', eta: '' },
+    profile: false,
   })
 })
 
@@ -416,4 +418,15 @@ test('ссылки на бота в общем языке расширения �
   // Положительный контроль: ссылка на оформление среди строк есть — перебор смотрит туда же, куда она положена.
   assert.ok(strings.includes(P.KYC_CHECKOUT_URL))
   for (const value of strings) assert.equal(/t\.me|telegram|astrumshopbot/i.test(value), false, value)
+})
+
+test('сведения о браузере страница просит явным `profile: true` и только у Claude', () => {
+  const asks = (wants, profile) => P.heard({ wants, stage: 'need', order: { id: ORDER_ID, title: 'T', plan: 'P', eta: '' }, ...(profile === undefined ? {} : { profile }) }, ORDER_PATH)
+  assert.equal(asks('claude', true).profile, true)
+  // Не просила, просила «как-нибудь» или про чужой сервис — не получает: подтягивать на «truthy» нельзя.
+  for (const value of [undefined, false, 'true', 1, {}, null]) assert.equal(asks('claude', value).profile, false, String(value))
+  for (const wants of ['chatgpt', 'grok', 'higgsfield', 'gemini']) assert.equal(asks(wants, true).profile, false, wants)
+  // Рассказ не о заказе — не слушаем и просьбу: она не пережила бы NO_ORDER.
+  assert.equal(P.heard({ wants: 'claude', stage: 'need', profile: true, order: { id: ORDER_ID } }, '/'), P.NO_ORDER)
+  assert.equal(P.NO_ORDER.profile, false)
 })

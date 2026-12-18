@@ -23,9 +23,11 @@ function make({ origins = [SITE], clock = { t: 1_000_000 }, signedOut = false } 
       asked.push(['status', service, opts && opts.account === false ? 'без почты' : 'с почтой'])
       return { signedIn: true, account: 'alex•••@example.com', plan: 'Max' }
     },
-    session: async (service) => {
-      asked.push(['session', service])
-      return signedOut ? { ok: false, code: 'signed_out' } : { ok: true, value: 'SECRET-' + service }
+    session: async (service, opts) => {
+      asked.push(['session', service, ...(opts && opts.profile ? ['с профилем'] : [])])
+      // ⚠️ Чтение здесь отдаёт профиль всякий раз, как о нём спросили: что окну он не уходит никогда, решает фон.
+      if (signedOut) return { ok: false, code: 'signed_out' }
+      return { ok: true, value: 'SECRET-' + service, ...(opts && opts.profile ? { profile: { device_id: 'DEVICE-' + service } } : {}) }
     },
     warm: async (service) => {
       asked.push(['warm', service])
@@ -183,4 +185,36 @@ test('незнакомое сообщение остаётся без ответ
   const { router } = make()
   assert.equal(await router.handle({ type: 'dump-everything' }, ourTab()), undefined)
   assert.equal(await router.handle(null, ourTab()), undefined)
+})
+
+test('сведения о браузере: странице — только Claude и только по её просьбе, окну — никогда', async () => {
+  const { router, asked } = make()
+  // Просьба страницы про Claude: профиль едет вместе с сессией.
+  assert.deepEqual(await router.handle({ type: 'session', service: 'claude', profile: true }, ourTab()), {
+    ok: true,
+    value: 'SECRET-claude',
+    profile: { device_id: 'DEVICE-claude' },
+  })
+  // Не просила — читать профиль не просим вовсе.
+  assert.deepEqual(await router.handle({ type: 'session', service: 'claude' }, ourTab()), { ok: true, value: 'SECRET-claude' })
+  assert.deepEqual(await router.handle({ type: 'session', service: 'claude', profile: 'yes' }, ourTab()), { ok: true, value: 'SECRET-claude' })
+  // Чужой сервис — профиль не просим, даже если страница настаивает.
+  assert.deepEqual(await router.handle({ type: 'session', service: 'grok', profile: true }, ourTab()), { ok: true, value: 'SECRET-grok' })
+  // Своё окно — только сессия: «Скопировать» кладёт в буфер одну её.
+  assert.deepEqual(await router.handle({ type: 'session', service: 'claude', profile: true }, ourPopup), { ok: true, value: 'SECRET-claude' })
+  assert.deepEqual(
+    asked.filter((a) => a[0] === 'session'),
+    [['session', 'claude', 'с профилем'], ['session', 'claude'], ['session', 'claude'], ['session', 'grok'], ['session', 'claude']]
+  )
+})
+
+test('сведения о браузере: даже если чтение само вернуло профиль, окну он не достаётся', async () => {
+  const leaky = createRouter({
+    reader: { session: async () => ({ ok: true, value: 'S', profile: { device_id: 'LEAK' } }) },
+    selfId: EXT_ID,
+    origins: [SITE],
+    popupUrl: POPUP,
+  })
+  assert.deepEqual(await leaky.handle({ type: 'session', service: 'claude', profile: true }, ourPopup), { ok: true, value: 'S' })
+  assert.deepEqual(await leaky.handle({ type: 'session', service: 'claude' }, ourTab()), { ok: true, value: 'S' })
 })

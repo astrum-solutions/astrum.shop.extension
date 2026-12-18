@@ -154,10 +154,10 @@
   }
 
   /** Заказа на странице нет: ни сервиса, ни этапа, ни подписей. */
-  const NO_ORDER = Object.freeze({ id: null, wants: null, stage: null, order: null })
+  const NO_ORDER = Object.freeze({ id: null, wants: null, stage: null, order: null, profile: false })
 
   /**
-   * Что страница рассказала о заказе (`hello`), — как это понимает расширение: `{ id, wants, stage, order }`.
+   * Что страница рассказала о заказе (`hello`), — как это понимает расширение: `{ id, wants, stage, order, profile }`.
    *
    * ⚠️⚠️ Слушаем рассказ ТОЛЬКО на странице заказа (`/order/<id>`; на поддомене активации — `/a/<id>`, `orderIdOf`) и
    * только о заказе из её адреса: страница называет id заказа сама, и он обязан совпасть с адресом. Номер для окна
@@ -175,7 +175,9 @@
     const wants = serviceOrNull(data.wants)
     const stage = stageOrNull(data.stage)
     if (!wants || !stage) return NO_ORDER
-    return { id, wants, stage, order: cleanOrder(order, orderNoOf(id)) }
+    // `profile` — страница просит вместе с сессией Claude ещё и сведения о браузере (окно «Пройдём за вас»). Только у Claude и только
+    // явное `true`: обычная передача сессии для включения подписки их не получает.
+    return { id, wants, stage, order: cleanOrder(order, orderNoOf(id)), profile: data.profile === true && wants === 'claude' }
   }
 
   /**
@@ -225,6 +227,13 @@
    * адреса вкладки, с которой пришли, ни чего-либо о человеке. Ссылка одна — здесь.
    */
   const KYC_CHECKOUT_URL = 'https://astrum.shop/checkout?product=claude-identity-check&kyc_mode=portal'
+
+  /**
+   * Где лежит открытый код расширения: туда ведёт «Открытый код ›» в окне «Как это устроено». Адрес стоит ЗДЕСЬ, а не в
+   * `homepage_url` манифеста: у Chrome-сборки `homepage_url` — страница расширения в магазине, потому что по нему браузер ведёт
+   * имя расширения в меню значка (правый щелчок), и оно, как у любого расширения из магазина, открывает магазин, а не код.
+   */
+  const REPO_URL = 'https://github.com/astrum-solutions/astrum.shop.extension'
 
   /**
    * Адрес вкладки — страница проверки личности Claude?
@@ -327,6 +336,7 @@
     VERIFY_HOST,
     VERIFY_PATH,
     KYC_CHECKOUT_URL,
+    REPO_URL,
     isVerifyPage,
     frontTabOf,
     pickWindow,

@@ -529,3 +529,65 @@ for (const how of [{ newWorld: true }, { freshRuntime: true }]) {
     assert.deepEqual(plain(await page.fromExtension({ type: 'order?' })), { wants: 'claude', stage: 'need', order: { no: ORDER_NO, title: '', plan: '', eta: '' } })
   })
 }
+
+// ───── Сведения о браузере: страница просит — расширение кладёт их в то же событие, что и сессию ─────
+
+const PROFILE = { device_id: 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d', platform: 'Windows' }
+
+test('сведения о браузере: просила страница — в фон уходит просьба, а ответ едет в том же событии, что сессия', async () => {
+  const asked = []
+  const page = mountContent({
+    background: (message) => {
+      if (message.type === 'session') {
+        asked.push(message)
+        return { ok: true, value: SESSION, ...(message.profile ? { profile: PROFILE } : {}) }
+      }
+      return signedIn(message)
+    },
+  })
+  page.hello({ wants: 'claude', stage: 'need', profile: true })
+  await settle()
+  page.click({ service: 'claude' })
+  await settle()
+  assert.deepEqual(plain(asked), [{ type: 'session', service: 'claude', profile: true }])
+  assert.deepEqual(plain(page.delivered), [{ service: 'claude', value: SESSION, profile: PROFILE }])
+  // Профиль едет только событием документа, как сессия, — в сообщениях окна его нет.
+  assert.equal(JSON.stringify(page.posted).includes(PROFILE.device_id), false)
+})
+
+test('сведения о браузере: страница не просила — в фон уходит `profile: false`, в событии одна сессия', async () => {
+  const asked = []
+  const page = mountContent({
+    background: (message) => {
+      if (message.type === 'session') {
+        asked.push(message)
+        // Как настоящий роутер: не просили — профиля в ответе нет.
+        return { ok: true, value: SESSION }
+      }
+      return signedIn(message)
+    },
+  })
+  page.hello({ wants: 'claude', stage: 'need' })
+  await settle()
+  page.click({ service: 'claude' })
+  await settle()
+  assert.deepEqual(plain(asked), [{ type: 'session', service: 'claude', profile: false }])
+  assert.deepEqual(plain(page.delivered), [{ service: 'claude', value: SESSION }])
+})
+
+test('сведения о браузере: просьба держится только у Claude — рассказ про другой сервис с `profile: true` её не несёт', async () => {
+  const asked = []
+  const page = mountContent({
+    background: (message) => {
+      if (message.type === 'session') asked.push(message)
+      if (message.type === 'session') return { ok: true, value: 'chatgpt-session' }
+      if (message.type === 'status') return { services: { chatgpt: { signedIn: true } } }
+      return null
+    },
+  })
+  page.hello({ wants: 'chatgpt', stage: 'need', profile: true })
+  await settle()
+  page.click({ service: 'chatgpt' })
+  await settle()
+  assert.deepEqual(plain(asked), [{ type: 'session', service: 'chatgpt', profile: false }])
+})

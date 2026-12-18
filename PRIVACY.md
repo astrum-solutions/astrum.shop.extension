@@ -1,6 +1,6 @@
 # Расширение astrum.shop: какие данные оно видит
 
-Последнее изменение: 17 декабря 2026 · [English version](#english-version)
+Последнее изменение: 18 декабря 2026 · [English version](#english-version)
 
 **Коротко.** Расширение передаёт сессию Claude, ChatGPT, Grok, Higgsfield или Gemini в ваш заказ на [astrum.shop](https://astrum.shop) —
 только по вашему нажатию. А если вы нажали его значок на странице проверки личности Claude, окно предлагает пройти её
@@ -19,7 +19,8 @@
 
 - вошли ли вы в сервис в этом браузере;
 - адрес электронной почты и тариф аккаунта — чтобы вы видели, сессию какого аккаунта передаёте. Почту расширение показывает и помнит только в скрытом виде, например alex•••@gmail.com;
-- саму сессию сервиса — когда вы нажали «Передать сессию» или «Скопировать». Для Gemini сессия — это набор файлов cookie вашего входа в Google: одного такого файла, которым бы передавался вход, у Google нет, и для включения подписки нужен весь набор.
+- саму сессию сервиса — когда вы нажали «Передать сессию» или «Скопировать». Для Gemini сессия — это набор файлов cookie вашего входа в Google: одного такого файла, которым бы передавался вход, у Google нет, и для включения подписки нужен весь набор;
+- только для Claude, в тот же момент, что и сессия, и только если страница заказа об этом попросила (так делает окно услуги «Пройдём за вас»): сведения о вашем браузере и входе на claude.ai — идентификаторы устройства, сеанса и аналитики (cookie claude.ai: anthropic-device-id, activitySessionId, ajs_anonymous_id), подсказку маршрутизации и последнюю организацию (routingHint, lastActiveOrg), отметки времени входа (sessionKeyLC, sessionKeyV3LC), а также то, что браузер сам сообщает сайтам: операционную систему и её версию, архитектуру и разрядность процессора, модель устройства (у компьютеров обычно пустая), полную версию браузера и список его названий с версиями. Это не пароль и не содержимое аккаунта.
 
 2.2. Чтобы узнать, вошли ли вы, а также почту и тариф, расширение обращается к самому сервису от вашего имени — так же, как это делает страница сервиса в вашем браузере. Это происходит, когда вы открываете окно расширения или страницу заказа, который ждёт сессию. Сама сессия при этом не сохраняется и никуда не передаётся — до вашего нажатия.
 
@@ -33,7 +34,7 @@
 
 3.1. Только по вашему нажатию. «Передать сессию» кладёт сессию в форму вашего заказа на странице astrum.shop или activate.astrum.shop. «Скопировать» кладёт её в буфер обмена вашего компьютера; у Gemini «Скопировать» нет — её сессию расширение передаёт только в заказ. Без нажатия сессия никуда не уходит.
 
-3.2. В заказ уходит сессия только того сервиса, которого этот заказ ждёт, и только на страницу этого заказа. Вместе с ней странице сообщается почта аккаунта в скрытом виде — чтобы вы видели, чей аккаунт указали.
+3.2. В заказ уходит сессия только того сервиса, которого этот заказ ждёт, и только на страницу этого заказа. Вместе с ней странице сообщается почта аккаунта в скрытом виде — чтобы вы видели, чей аккаунт указали. Для Claude, если страница об этом попросила, — и сведения о браузере из п. 2.1, тем же нажатием и в ту же страницу. Окну расширения и буферу обмена («Скопировать») они не отдаются никогда.
 
 3.3. Сайт не может сам запросить сессию у расширения: оно отвечает только на нажатие человека.
 
@@ -43,7 +44,7 @@
 
 ### 4. Что расширение хранит
 
-4.1. Сессию расширение не хранит: читает её в момент нажатия и сразу отдаёт.
+4.1. Сессию и сведения о браузере (п. 2.1) расширение не хранит: читает их в момент нажатия и сразу отдаёт.
 
 4.2. Не дольше минуты в памяти браузера остаются: вошли ли вы в сервис, почта в скрытом виде и название тарифа — чтобы окно расширения открывалось сразу. На диск расширение ничего не записывает и журналов не ведёт.
 
@@ -51,7 +52,7 @@
 
 ### 5. Что происходит с сессией в заказе
 
-5.1. Сессия попадает в магазин, когда вы нажимаете «Включить» на странице заказа. Она используется только чтобы включить оплаченную подписку на вашем аккаунте: хранится в зашифрованном виде, передаётся техническому исполнителю активации в объёме, необходимом для её проведения, и автоматически удаляется после завершения или отмены активации, а если активация не завершена — через 30 дней без действий по ней.
+5.1. Сессия попадает в магазин, когда вы нажимаете «Включить» на странице заказа. Она используется только чтобы включить оплаченную подписку на вашем аккаунте: хранится в зашифрованном виде, передаётся техническому исполнителю активации в объёме, необходимом для её проведения, и автоматически удаляется после завершения или отмены активации, а если активация не завершена — через 30 дней без действий по ней. Сведения о браузере (п. 2.1) хранятся рядом с сессией в таком же зашифрованном виде и удаляются вместе с ней; магазин использует их только в запросах к вашему аккаунту при выполнении услуги — чтобы эти запросы шли с теми же сведениями о браузере, что и ваши.
 
 5.2. Для рекламы, аналитики, оценки платёжеспособности и любых других целей эти данные не используются. Мы их не продаём и не передаём никому, кроме случая из пункта 5.1.
 
@@ -61,7 +62,7 @@
 
 6.1. Расширение просит у браузера только то, без чего не может работать:
 
-- «Файлы cookie» (cookies) — узнать, вошли ли вы в сервис, и прочитать сессию Claude, Grok, Higgsfield и Gemini (для Gemini это набор cookie вашего входа в Google);
+- «Файлы cookie» (cookies) — узнать, вошли ли вы в сервис, и прочитать сессию Claude, Grok, Higgsfield и Gemini (для Gemini это набор cookie вашего входа в Google), а у Claude — ещё и cookie claude.ai со сведениями о браузере (п. 2.1);
 - доступ к сайтам claude.ai, chatgpt.com, grok.com, higgsfield.ai и google.com — узнать почту и тариф аккаунта, прочитать сессию ChatGPT и собрать сессию Gemini (с google.com — только набор ваших cookie входа в Google и страницу вашего профиля myaccount.google.com). Для google.com доступ запрошен и по http://, и по https://: часть cookie входа Google (SID, HSID, APISID) не помечена как защищённая, а браузер отдаёт такие cookie расширению только при доступе по http://. Сами запросы расширение отправляет только по https://;
 - доступ к сайтам astrum.shop и activate.astrum.shop и «Скрипты» (scripting) — связать расширение со страницей вашего заказа или активации по ключу, в том числе во вкладке, которая уже была открыта при установке;
 - «Активная вкладка» (activeTab) — узнать адрес вкладки, на которой вы нажали значок расширения, и показать окно для страницы проверки личности Claude. Браузер выдаёт этот доступ только по вашему нажатию и только на эту вкладку; расширение не читает и не меняет содержимое страниц.
@@ -102,7 +103,8 @@ or analytics.
 
 - whether you are signed in to the service in this browser;
 - the e-mail address and plan of the account — so that you can see which account's session you are about to pass. The e-mail is shown and kept only in masked form, for example alex•••@gmail.com;
-- the session itself — when you click «Передать сессию» (Pass the session) or «Скопировать» (Copy). For Gemini the session is the set of cookies of your sign-in to Google: Google has no single cookie that by itself carries the sign-in, and activating the subscription needs the whole set.
+- the session itself — when you click «Передать сессию» (Pass the session) or «Скопировать» (Copy). For Gemini the session is the set of cookies of your sign-in to Google: Google has no single cookie that by itself carries the sign-in, and activating the subscription needs the whole set;
+- for Claude only, at the same moment as the session and only if the order page asks for it (the «Пройдём за вас» identity-check window does): details of your browser and sign-in on claude.ai — identifiers of the device, the session and analytics (claude.ai cookies: anthropic-device-id, activitySessionId, ajs_anonymous_id), a routing hint and the last organization (routingHint, lastActiveOrg), sign-in timestamps (sessionKeyLC, sessionKeyV3LC), and what the browser itself reports to websites: the operating system and its version, the processor architecture and bitness, the device model (usually empty on computers), the full browser version and the list of its brand names with versions. It is not a password and not the contents of the account.
 
 2.2. To learn whether you are signed in, and your e-mail and plan, the extension sends requests to the service itself on your behalf — the same way the service's own page does in your browser. This happens when you open the extension window or the page of an order that is waiting for a session. The session is not saved and is not passed anywhere until you click.
 
@@ -116,7 +118,7 @@ or analytics.
 
 3.1. Only when you click. «Передать сессию» puts the session into the form of your order on the astrum.shop or activate.astrum.shop page. «Скопировать» puts it on your computer's clipboard; Gemini has no «Скопировать» — its session is passed only to the order. Without a click the session goes nowhere.
 
-3.2. Only the session of the service your order is waiting for is passed, and only to the page of that order. Together with it the page receives the account e-mail in masked form — so that you can see whose account you provided.
+3.2. Only the session of the service your order is waiting for is passed, and only to the page of that order. Together with it the page receives the account e-mail in masked form — so that you can see whose account you provided. For Claude, if the page asks for it, it also receives the browser details from clause 2.1, with the same click and into the same page. They are never given to the extension window or the clipboard («Скопировать»).
 
 3.3. The website cannot request the session from the extension: the extension responds only to a click made by a person.
 
@@ -126,7 +128,7 @@ or analytics.
 
 ### 4. What the extension stores
 
-4.1. The extension does not store the session: it reads it at the moment you click and hands it over immediately.
+4.1. The extension does not store the session or the browser details (clause 2.1): it reads them at the moment you click and hands them over immediately.
 
 4.2. For no longer than one minute the browser's memory holds: whether you are signed in, the masked e-mail and the plan name — so that the extension window opens instantly. The extension writes nothing to disk and keeps no logs.
 
@@ -134,7 +136,7 @@ or analytics.
 
 ### 5. What happens to the session in the order
 
-5.1. The session reaches the shop when you click «Включить» (Activate) on the order page. It is used only to activate the subscription you paid for on your account: it is stored encrypted, passed to the technical provider that performs the activation to the extent necessary for it, and deleted automatically once the activation is completed or cancelled — or after 30 days without activity if it was never completed.
+5.1. The session reaches the shop when you click «Включить» (Activate) on the order page. It is used only to activate the subscription you paid for on your account: it is stored encrypted, passed to the technical provider that performs the activation to the extent necessary for it, and deleted automatically once the activation is completed or cancelled — or after 30 days without activity if it was never completed. The browser details (clause 2.1) are stored next to the session, encrypted the same way, and deleted with it; the store uses them only in its requests to your account, made while it performs the service, so that those requests carry the same browser details as your own.
 
 5.2. This data is not used for advertising, analytics, creditworthiness assessment or any other purpose. We do not sell it and do not transfer it to anyone except as described in clause 5.1.
 
@@ -144,7 +146,7 @@ or analytics.
 
 6.1. The extension asks the browser only for what it cannot work without:
 
-- cookies — to learn whether you are signed in and to read the Claude, Grok, Higgsfield and Gemini session (for Gemini this is the set of cookies of your sign-in to Google);
+- cookies — to learn whether you are signed in and to read the Claude, Grok, Higgsfield and Gemini session (for Gemini this is the set of cookies of your sign-in to Google), and, for Claude, the claude.ai cookies with the browser details (clause 2.1);
 - access to claude.ai, chatgpt.com, grok.com, higgsfield.ai and google.com — to learn the account e-mail and plan, read the ChatGPT session and assemble the Gemini session (on google.com — only the set of your sign-in cookies for Google and your profile page myaccount.google.com). Access to google.com is requested for both http:// and https:// addresses: some of Google's sign-in cookies (SID, HSID, APISID) are not marked Secure, and the browser hands such cookies to an extension only when it holds an http:// permission for that host. The extension itself sends requests only over https://;
 - access to astrum.shop and activate.astrum.shop and scripting — to connect the extension to your order page or key activation page, including a tab that was already open when the extension was installed;
 - activeTab — to learn the address of the tab on which you clicked the extension's icon and to show the window for Claude's identity-verification page. The browser grants this access only when you click and only for that tab; the extension does not read or change the contents of pages.

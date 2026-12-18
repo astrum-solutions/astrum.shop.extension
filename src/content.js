@@ -98,9 +98,13 @@
     post({ type: 'state', version, service, signedIn: status && typeof status.signedIn === 'boolean' ? status.signedIn : null })
   }
 
-  /** Сессия — странице: событием документа со своим именем, а не сообщением окна (его слышат все, кто слушает `message`). */
-  function deliver(service, value) {
-    document.dispatchEvent(new CustomEvent(P.SESSION_EVENT, { detail: JSON.stringify({ service, value }) }))
+  /**
+   * Сессия — странице: событием документа со своим именем, а не сообщением окна (его слышат все, кто слушает `message`).
+   * `profile` — сведения о браузере (только если страница их просила и Claude их отдал): едут в том же событии, что сессия.
+   */
+  function deliver(service, value, profile) {
+    const detail = profile && typeof profile === 'object' ? { service, value, profile } : { service, value }
+    document.dispatchEvent(new CustomEvent(P.SESSION_EVENT, { detail: JSON.stringify(detail) }))
   }
 
   /** Заказ на этой странице ждёт сессию этого сервиса — прямо сейчас. */
@@ -115,7 +119,7 @@
     // до двенадцати секунд — и когда читаем долго (ChatGPT), и когда нажатие не услышал никто (расширение обновили
     // при открытой странице): кнопка вставала и не двигалась.
     post({ type: 'taking', service })
-    const answer = await ask({ type: 'session', service })
+    const answer = await ask({ type: 'session', service, profile: current().profile === true })
     if (!answer || !answer.ok) {
       const code = (answer && answer.code) || 'unavailable'
       post({ type: 'fail', service, code })
@@ -123,7 +127,7 @@
     }
     // Пока читали сессию (у ChatGPT это запрос к его сайту), заказ ушёл с экрана — класть её уже некуда.
     if (!waitsFor(service)) return { ok: false, code: 'not_waiting' }
-    deliver(service, answer.value)
+    deliver(service, answer.value, answer.profile)
     // Вслед за сессией — почта её аккаунта под маской: страница пишет «сессия получена · alex•••@gmail.com», и
     // человек видит, чей это аккаунт. Сессию ради почты не задерживаем: почта у части сервисов — запрос к сайту.
     // ⚠️ Отвечаем ВСЕГДА, и когда почту не узнали (`account: null`): страница держит на её месте заготовку и должна

@@ -137,12 +137,34 @@ test('сессию не сохраняем: хранилищем расшире�
   for (const target of ['chrome', 'firefox']) assert.equal(manifestOf(target).permissions.includes('storage'), false)
 })
 
-test('адреса в коде — только сайты сервисов, наш и страница проверки личности Claude', () => {
-  const allowed = new Set(['astrum.shop', 'claude.ai', 'chatgpt.com', 'auth.openai.com', 'grok.com', 'higgsfield.ai', 'portal.anthropic.com', 'accounts.google.com', 'myaccount.google.com'])
+test('адреса в коде — только сайты сервисов, наш, страница проверки личности Claude и открытый код', () => {
+  const allowed = new Set(['astrum.shop', 'claude.ai', 'chatgpt.com', 'auth.openai.com', 'grok.com', 'higgsfield.ai', 'portal.anthropic.com', 'accounts.google.com', 'myaccount.google.com', 'github.com'])
   for (const file of sources) {
     const urls = bare(file).match(/https?:\/\/[a-z0-9.-]+/gi) || []
     for (const url of urls) assert.ok(allowed.has(new URL(url).hostname), `${file}: ${url}`)
   }
+})
+
+// Открытый код и меню значка (1.4.1): имя расширения в меню по правому щелчку браузер ведёт на `homepage_url` манифеста. У Chrome-сборки
+// это страница в магазине, как у расширений из магазина; репозиторий — в окне «Открытый код ›», и его адрес один, в protocol.js.
+test('адрес открытого кода назван в коде один раз — в protocol.js; окно берёт его оттуда, а не из манифеста', () => {
+  assert.match(P.REPO_URL, /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/)
+  for (const file of sources) {
+    const named = /github\.com/.test(bare(file))
+    assert.equal(named, file === 'protocol.js', `${file}: ${named ? 'называет' : 'не называет'} репозиторий`)
+  }
+  // Окно не читает `homepage_url`: тот у Chrome-сборки — магазин, и «Открытый код ›» увёл бы туда же.
+  assert.equal(/homepage_url/.test(bare('popup.js')), false, 'popup.js читает homepage_url')
+  assert.ok(bare('popup.js').includes('P.REPO_URL'))
+})
+
+test('имя расширения в меню значка ведёт в магазин: homepage_url Chrome-сборки — страница расширения, тот же адрес, что в README', () => {
+  const home = manifestOf('chrome').homepage_url
+  assert.match(home, /^https:\/\/chromewebstore\.google\.com\/detail\/[\w-]+\/[a-p]{32}$/)
+  // Один адрес на два места: README зовёт ставить расширение по этой ссылке; разойдутся — меню отправит не на ту страницу.
+  assert.ok(readFileSync(join(ROOT, 'README.md'), 'utf8').includes(home), 'README называет другую страницу в магазине')
+  // Firefox-сборка магазина Chrome не знает: её домашняя страница — репозиторий.
+  assert.equal(manifestOf('firefox').homepage_url, P.REPO_URL)
 })
 
 test('страница проверки Claude и страница оформления названы в коде один раз — в protocol.js, остальной код берёт их оттуда', () => {
@@ -228,8 +250,8 @@ test('PRIVACY.md называет все сайты, доступы и серв�
   assert.ok(clauses(texts.ru).length >= 15)
   // «Ничего не хранит» — правда, пока хранилищем расширение не пользуется вовсе.
   for (const file of sources) assert.equal(/\bstorage\b/.test(code(file).replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '')), false, `${file}: расширение обратилось к хранилищу`)
-  // Открытый код: адрес репозитория в манифесте — тот, куда ведёт окно расширения.
-  assert.match(manifest.homepage_url, /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/)
+  // Открытый код: «Открытый код ›» ведёт в репозиторий — его адрес в protocol.js (тест выше про меню значка и открытый код).
+  assert.match(P.REPO_URL, /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/)
 })
 
 // ───── Окно для страницы проверки личности Claude: что расширение видит у чужой вкладки ─────
@@ -405,4 +427,91 @@ test('окно «Как это устроено»: слова общие для 
   assert.equal(popup.includes('старая сессия перестанет работать'), false)
   const privacy = readFileSync(join(ROOT, 'PRIVACY.md'), 'utf8')
   assert.match(privacy.slice(0, privacy.indexOf('## English version')), /выйдите из аккаунта сервиса и войдите снова/)
+})
+
+// ⚠️⚠️ Сведения о браузере Claude (cookie claude.ai с идентификаторами устройства и сеанса, система и версия браузера, 1.4.1) заявлены
+// одинаково в четырёх местах: PRIVACY.md (оба языка), карточка магазина, окно «Как это устроено» и README. Магазин сверяет заявленное
+// с тем, что расширение делает; расхождение — снятие расширения.
+test('сведения о браузере Claude заявлены одинаково: PRIVACY.md (оба языка), карточка, окно «Как это устроено», README', () => {
+  const privacy = readFileSync(join(ROOT, 'PRIVACY.md'), 'utf8')
+  const cut = privacy.indexOf('## English version')
+  const ru = privacy.slice(0, cut)
+  const en = privacy.slice(cut)
+  const listing = readFileSync(join(ROOT, 'store', 'listing.md'), 'utf8')
+  const readme = readFileSync(join(ROOT, 'README.md'), 'utf8')
+  const popup = code('popup.js')
+  // Каждое имя cookie, которое расширение читает у Claude, названо в политике по-русски и по-английски и в карточке магазина.
+  for (const name of Object.keys(S.CLAUDE_PROFILE_COOKIES)) {
+    for (const [where, text] of Object.entries({ ru, en, listing })) assert.ok(text.includes(name), `${where}: cookie ${name} не названо`)
+  }
+  assert.match(ru, /сведения о вашем браузере и входе на claude\.ai/)
+  assert.match(en, /details of your browser and sign-in on claude\.ai/)
+  assert.match(ru, /только если страница заказа об этом попросила/)
+  assert.match(en, /only if the order page asks for it/)
+  assert.match(ru, /Окну расширения и буферу обмена[^.]*не отдаются никогда/)
+  assert.match(en, /never given to the extension window or the clipboard/)
+  assert.match(listing, /never given to the popup or put on the clipboard/)
+  assert.ok(popup.includes('сведения о браузере'), 'окно «Как это устроено»: сведения о браузере не названы')
+  assert.ok(readme.replace(/\s+/g, ' ').includes('сведения о вашем браузере'), 'README: нет сведений о браузере')
+  assert.match(readme, /details of your browser are passed with the session/)
+  // Дата политики — не старше правки.
+  assert.match(ru, /Последнее изменение: 18 декабря 2026/)
+  // Новых доступов нет: cookie и claude.ai уже заявлены, версия манифеста — 1.4.1 у обоих.
+  assert.equal(manifestOf('chrome').version, '1.4.1')
+})
+
+// ⚠️ Подсказки браузера, которые расширение запрашивает (`getHighEntropyValues`), названы в политике, карточке и README СЛОВАМИ — каждая, а не «система и
+// версия» вообще: разрядность, модель и версия системы читались, а названы не были. Список берётся из кода: прибавится новая подсказка — тест краснеет,
+// пока её не назовут в документах (магазин сверяет заявленное с тем, что расширение делает).
+test('каждая подсказка браузера, которую читает расширение, названа в политике (оба языка), карточке и README', () => {
+  const asked = /getHighEntropyValues\(\[([^\]]+)\]\)/.exec(code('reader.js'))
+  assert.ok(asked, 'в reader.js не нашёлся список подсказок getHighEntropyValues')
+  const hints = asked[1].split(',').map((item) => item.trim().replace(/['"]/g, '')).filter(Boolean).sort()
+  const WORDS = {
+    architecture: { ru: /архитектур/, en: /architecture/ },
+    bitness: { ru: /разрядност/, en: /bitness/ },
+    model: { ru: /модел[ьи]/, en: /device model/ },
+    platformVersion: { ru: /систем\S* и её верси/, en: /system and its version/ },
+    uaFullVersion: { ru: /полн\S+ верси\S+ браузера/, en: /full browser version/ },
+    fullVersionList: { ru: /список его названий/, en: /brand names/ },
+  }
+  assert.deepEqual(hints, Object.keys(WORDS).sort(), 'подсказки в коде и в таблице теста разошлись: назовите новую в политике, карточке и README')
+  const privacy = readFileSync(join(ROOT, 'PRIVACY.md'), 'utf8')
+  const cut = privacy.indexOf('## English version')
+  const ru = privacy.slice(0, cut)
+  const en = privacy.slice(cut)
+  const flat = (text) => text.replace(/\s+/g, ' ')
+  const listingRaw = readFileSync(join(ROOT, 'store', 'listing.md'), 'utf8')
+  // Карточка называет это в трёх местах — проверяем КАЖДОЕ, а не «где-нибудь в файле»: описание (англ.), виды данных (рус.), «Что нового» (рус.).
+  const newsFrom = listingRaw.indexOf('### Что нового в 1.4.1')
+  const newsRest = newsFrom === -1 ? '' : listingRaw.slice(newsFrom + 3)
+  const newsEnd = newsRest.search(/\n### /)
+  const listingParts = {
+    'описание (англ.)': { text: flat(listingRaw.split('\n').find((line) => line.startsWith('The extension is a companion')) || ''), lang: 'en' },
+    'виды данных (рус.)': { text: flat(listingRaw.split('\n').find((line) => line.startsWith('- **Authentication information**')) || ''), lang: 'ru' },
+    '«Что нового в 1.4.1» (рус.)': { text: flat(newsEnd === -1 ? newsRest : newsRest.slice(0, newsEnd)), lang: 'ru' },
+  }
+  for (const [where, part] of Object.entries(listingParts)) assert.ok(part.text, `карточка: не нашёлся раздел «${where}»`)
+  const readme = flat(readFileSync(join(ROOT, 'README.md'), 'utf8'))
+  for (const [hint, words] of Object.entries(WORDS)) {
+    assert.match(ru, words.ru, `PRIVACY.md (рус.): «${hint}» не названа`)
+    assert.match(en, words.en, `PRIVACY.md (англ.): «${hint}» не названа`)
+    for (const [where, part] of Object.entries(listingParts)) assert.match(part.text, words[part.lang], `карточка, ${where}: «${hint}» не названа`)
+    assert.match(readme, words.ru, `README (рус.): «${hint}» не названа`)
+    assert.match(readme, words.en, `README (англ.): «${hint}» не названа`)
+  }
+  // Цель названа одинаково и просто: запросы магазина к вашему аккаунту идут с теми же сведениями о браузере, что и ваши.
+  assert.match(ru, /только в запросах к вашему аккаунту/)
+  assert.match(en, /only in its requests to your account/)
+})
+
+test('что расширение читает у Claude сверх сессии — ровно семь заявленных cookie, только на claude.ai и только в доступах манифеста', () => {
+  assert.deepEqual(Object.keys(S.CLAUDE_PROFILE_COOKIES).sort(), [
+    'activitySessionId', 'ajs_anonymous_id', 'anthropic-device-id', 'lastActiveOrg', 'routingHint', 'sessionKeyLC', 'sessionKeyV3LC',
+  ])
+  assert.equal(S.CLAUDE_PROFILE_URL, 'https://claude.ai')
+  const hosts = manifestOf('chrome').host_permissions
+  assert.ok(hosts.includes('https://claude.ai/*'))
+  // Ни одного нового права и ни одного нового сайта: `cookies` и `claude.ai` у расширения уже были.
+  assert.deepEqual(manifestOf('chrome').permissions, ['activeTab', 'cookies', 'scripting'])
 })

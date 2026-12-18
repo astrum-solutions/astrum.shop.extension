@@ -32,6 +32,8 @@
     /** Версия расширения — она едет в пакет Gemini (`exporter_version`); окну, которое сессию не собирает, не нужна. */
     const version = typeof deps.version === 'string' ? deps.version : ''
     const pageTimeoutMs = Number.isFinite(deps.pageTimeoutMs) ? deps.pageTimeoutMs : PAGE_TIMEOUT_MS
+    /** Что браузер сообщает о себе: `{ data: navigator.userAgentData, platform: navigator.platform }` (у Firefox `data` нет). */
+    const userAgent = deps.userAgent && typeof deps.userAgent === 'object' ? deps.userAgent : {}
     /** service → { at, account, plan } — только почта под маской и название тарифа. */
     const accounts = new Map()
     /** service → { at, signedIn } — только у сервиса со СТРАНИЦЕЙ сессии (у cookie чтение и так мгновенное). */
@@ -308,7 +310,7 @@
      * почта аккаунта со страницы `myaccount.google.com` (её читаем ТОЛЬКО по нажатию: окну и странице заказа полная почта
      * не нужна, у них она под маской). Без почты пакет не примут — отдаём `unavailable`.
      */
-    async function session(service) {
+    async function session(service, opts) {
       const found = await readSession(service)
       if (found.state !== 'in') return { ok: false, code: found.state === 'out' ? 'signed_out' : 'unavailable' }
       const spec = S.SERVICES[service]
@@ -327,7 +329,47 @@
         if (!payload) return { ok: false, code: 'unavailable' }
         return { ok: true, value: JSON.stringify(payload) }
       }
+      // ⚠️ Сведения о браузере (только Claude) — лишь когда страница о них попросила (`opts.profile`, решает `router.js`); сессию
+      // они не задерживают и не роняют: не прочитались — отдаём одну сессию.
+      if (service === 'claude' && opts && opts.profile === true) {
+        const profile = await clientProfile()
+        if (profile) return { ok: true, value: found.value, profile }
+      }
       return { ok: true, value: found.value }
+    }
+
+    /**
+     * Сведения о вашем браузере и входе на claude.ai (`services.js`, «Сведения о браузере»): cookie, которые сайт ставит сам, и
+     * подсказки браузера о системе и версии. `null` — ничего не нашли. Не хранится: читается в момент нажатия.
+     * ⚠️ Каждое значение проходит `profileCookieValue` (только знаки, допустимые в cookie); значения не проверенного вида не берём.
+     */
+    async function clientProfile() {
+      const profile = {}
+      try {
+        for (const [name, field] of Object.entries(S.CLAUDE_PROFILE_COOKIES)) {
+          let cookie = null
+          try {
+            cookie = await cookies.get({ url: S.CLAUDE_PROFILE_URL, name })
+          } catch {
+            cookie = null
+          }
+          const value = S.profileCookieValue(cookie && cookie.value)
+          if (value) profile[field] = value
+        }
+        const data = userAgent.data
+        const platform = S.clientPlatform(data && data.platform, userAgent.platform)
+        if (platform) profile.platform = platform
+        if (data && typeof data.getHighEntropyValues === 'function') {
+          try {
+            Object.assign(profile, S.uaHints(await data.getHighEntropyValues(['architecture', 'bitness', 'model', 'platformVersion', 'uaFullVersion', 'fullVersionList'])))
+          } catch {
+            /* браузер не отдал подробности — остаются cookie и система */
+          }
+        }
+      } catch {
+        return null
+      }
+      return Object.keys(profile).length ? profile : null
     }
 
     /**

@@ -97,7 +97,7 @@ Argon») — описание называло шесть сайтов спис�
 ### Единственное назначение (Single purpose)
 
 ```text
-The extension is a companion for customers of the astrum.shop store, which activates AI subscriptions (Claude, ChatGPT, Grok, Higgsfield, Gemini) on the customer's own account. It does two things, both only on the user's click. 1) It passes the sign-in session of the customer's own account into their own order on astrum.shop (or, when another shop sold the customer the subscription as a key, into the activation page of that key on activate.astrum.shop, the store's own subdomain); the store uses the session only to activate the subscription the customer has paid for. For Gemini the session is the set of cookies of the customer's own sign-in to Google (google.com): Google has no single cookie that by itself carries the sign-in, and the provider needs the whole set. 2) On Claude's identity-verification page (https://portal.anthropic.com/verify) its window offers the store's service of completing that verification for the customer, with a button that opens the page for ordering that service on the store's website in a new tab. Apart from the sign-in data of those five services, nothing is read from the content of any site, nothing is stored, and the extension sends nothing to any server: the session goes only to the user's own order page and only when the user clicks «Передать сессию» (Pass the session) or «Скопировать» (Copy), and that page is opened only when the user clicks «Пройти за меня» (Do it for me). The source code is open: https://github.com/astrum-solutions/astrum.shop.extension
+The extension is a companion for customers of the astrum.shop store, which activates AI subscriptions (Claude, ChatGPT, Grok, Higgsfield, Gemini) on the customer's own account. It does two things, both only on the user's click. 1) It passes the sign-in session of the customer's own account into their own order on astrum.shop (or, when another shop sold the customer the subscription as a key, into the activation page of that key on activate.astrum.shop, the store's own subdomain); the store uses the session only to activate the subscription the customer has paid for. For Gemini the session is the set of cookies of the customer's own sign-in to Google (google.com): Google has no single cookie that by itself carries the sign-in, and the provider needs the whole set. 2) On Claude's identity-verification page (https://portal.anthropic.com/verify) its window offers the store's service of completing that verification for the customer, with a button that opens the page for ordering that service on the store's website in a new tab. For Claude, when the store's identity-check window asks for it, the extension also passes with the session details of the user's own browser (a few claude.ai cookies that identify the browser — anthropic-device-id, activitySessionId, ajs_anonymous_id, routingHint, lastActiveOrg, sessionKeyLC, sessionKeyV3LC — and what the browser reports to sites: the operating system and its version, the processor architecture and bitness, the device model, the full browser version and the list of its brand names with versions), so that the store's requests to the user's account carry the same details as the user's own. Apart from the sign-in data of those five services, nothing is read from the content of any site, nothing is stored, and the extension sends nothing to any server: the session goes only to the user's own order page and only when the user clicks «Передать сессию» (Pass the session) or «Скопировать» (Copy), and that page is opened only when the user clicks «Пройти за меня» (Do it for me). The source code is open: https://github.com/astrum-solutions/astrum.shop.extension
 ```
 
 ### Обоснование доступа `activeTab`
@@ -109,7 +109,7 @@ Used only when the user clicks the extension's toolbar icon. The popup reads the
 ### Обоснование доступа `cookies`
 
 ```text
-1) To know whether the user is signed in to claude.ai, chatgpt.com, grok.com, higgsfield.ai or Google (google.com, for Gemini), so that the popup and the order page show the right state and the right button. 2) To read the session cookie of claude.ai (sessionKey), grok.com (sso) and higgsfield.ai (__client), and to assemble the Gemini session from the set of the user's own sign-in cookies for Google (google.com), at the moment the user clicks «Передать сессию» (Pass the session) or «Скопировать» (Copy); the Gemini session is never copied, only passed to the order page. cookies.onChanged is used only to refresh the signed-in state when the user signs in or out. Cookies of any other site are not accessible to the extension.
+1) To know whether the user is signed in to claude.ai, chatgpt.com, grok.com, higgsfield.ai or Google (google.com, for Gemini), so that the popup and the order page show the right state and the right button. 2) To read the session cookie of claude.ai (sessionKey), grok.com (sso) and higgsfield.ai (__client), and to assemble the Gemini session from the set of the user's own sign-in cookies for Google (google.com), at the moment the user clicks «Передать сессию» (Pass the session) or «Скопировать» (Copy); the Gemini session is never copied, only passed to the order page. 3) For Claude only, at the same click and only when the store's order page asks for it (the identity-check window), to read seven more claude.ai cookies that identify the user's own browser (anthropic-device-id, activitySessionId, ajs_anonymous_id, routingHint, lastActiveOrg, sessionKeyLC, sessionKeyV3LC) and pass them to the order page together with the session; they are never given to the popup or put on the clipboard, and are not stored. cookies.onChanged is used only to refresh the signed-in state when the user signs in or out. Cookies of any other site are not accessible to the extension.
 ```
 
 ### Обоснование доступа `scripting`
@@ -133,7 +133,7 @@ claude.ai, chatgpt.com, grok.com, higgsfield.ai and google.com are the five serv
 Отмечены три пункта:
 
 - **Personally identifiable information** — адрес почты аккаунта (показывается в окне под маской);
-- **Authentication information** — сессия сервиса (уходит в заказ по нажатию);
+- **Authentication information** — сессия сервиса (уходит в заказ по нажатию) и, только у Claude и по просьбе страницы заказа, сведения о браузере (cookie claude.ai с идентификаторами устройства и сеанса, система и её версия, архитектура и разрядность процессора, модель устройства, полная версия браузера и список его названий с версиями; уходят вместе с сессией, не хранятся);
 - **Web history** — адрес вкладки, на которой нажали значок (читается в момент нажатия, чтобы узнать страницу проверки
   личности Claude; не сохраняется и не передаётся). Правила магазина относят к данным о посещениях и адреса, с
   которыми браузер имеет дело, и требуют раскрывать их, даже если они обрабатываются только на устройстве; в кабинете
@@ -162,12 +162,15 @@ https://github.com/astrum-solutions/astrum.shop.extension/blob/main/PRIVACY.md
 
 ## 4. Инструкции для проверки (Test instructions)
 
-Второй абзац — только если для проверяющих заведён пробный заказ: вместо `<ссылка>` — его адрес.
+Последний абзац — только если для проверяющих заведён пробный заказ: вместо `<ссылка>` — его адрес. Абзац про страницу
+активации по ключу — с 1.4.0.
 
 ```text
 Without an order: click the extension icon. The popup lists Claude, ChatGPT, Grok, Higgsfield and Gemini and shows whether you are signed in to each of them in this browser (Gemini follows your Google sign-in on google.com). For a signed-in Claude, ChatGPT, Grok or Higgsfield, «Скопировать» (Copy) puts the session on the clipboard; Gemini has no copy button (its session goes only to the order page, never to the clipboard); for a service you are not signed in to, «Войти» (Sign in) opens its sign-in page.
 
 On Claude's identity-verification page (version 1.2.0 and later): open https://portal.anthropic.com/verify in a tab and click the extension icon. The popup shows «Claude просит проверку личности» with the button «Пройти за меня» (Do it for me), which opens https://astrum.shop/checkout?product=claude-identity-check&kyc_mode=portal in a new tab. The window appears only for that exact address (portal.anthropic.com, path /verify or /verify/…); on any other page the popup is the list above. The extension reads only the address of the tab you clicked on (the activeTab permission) and nothing happens until you press the button.
+
+Key activation page (version 1.4.0 and later): activate.astrum.shop is the store's own page where a customer activates a subscription bought as a key from another shop. The content script runs there as well, but listens only on the page of a started activation, activate.astrum.shop/a/<id> (it opens only with a real key), and only in the top-level tab, never inside a frame on another site. There it behaves exactly like the order page: the session is passed only when the user clicks «Передать сессию» (Pass the session). On the key entry page (https://activate.astrum.shop) the extension takes no action.
 
 With an order (a demo order, nothing is charged): <ссылка>. Sign in to claude.ai in the same browser, open the link and click «Передать сессию Claude» (Pass the Claude session). The session is placed into the order form and the tile shows the masked account e-mail. You do not need to press «Включить» (Activate).
 ```
@@ -179,6 +182,22 @@ With an order (a demo order, nothing is charged): <ссылка>. Sign in to cla
 1. `PRIVACY.md` и этот файл соответствуют тому, что расширение делает сейчас.
 2. Архив собран командой `node pack.mjs chrome --zip` (тесты зелёные), номер версии новый.
 3. Снимки соответствуют тому, как расширение выглядит сейчас.
+
+### Что нового в 1.4.1 и что поменять в кабинете
+
+Новое: у Claude вместе с сессией расширение может передать странице заказа сведения о браузере — семь cookie claude.ai
+(`anthropic-device-id`, `activitySessionId`, `ajs_anonymous_id`, `routingHint`, `lastActiveOrg`, `sessionKeyLC`,
+`sessionKeyV3LC`) и то, что браузер сообщает о себе (`navigator.userAgentData`: система и её версия, архитектура и разрядность процессора, модель устройства, полная версия браузера и список его названий с версиями). Только по
+нажатию, только если страница заказа попросила (окно «Пройдём за вас»), окну расширения и буферу обмена не отдаются, не
+хранятся. Новых доступов нет: `cookies` и `https://claude.ai/*` уже запрошены — предупреждения о доступе при обновлении
+не будет, но проверку магазин проведёт заново.
+В кабинете заново вписать: «единственное назначение» и обоснование `cookies` (раздел 2, добавлены пункты про Claude), виды
+данных (в «Authentication information» добавлено про сведения о браузере); политика — обновлённый `PRIVACY.md` (изменились
+п. 2.1, 3.2, 4.1, 5.1 и 6.1, обе версии языков). Подробное описание и снимки — без изменений.
+
+Ещё в 1.4.1: имя расширения в меню значка (правый щелчок) открывает страницу расширения в магазине — так делают расширения из
+магазина. Её адрес — `homepage_url` Chrome-манифеста; репозиторий остаётся по ссылке «Открытый код ›» в окне. В кабинете ничего
+менять не нужно: поле «Сайт (Homepage URL)» карточки — по-прежнему репозиторий.
 
 ### Что нового в 1.4.0 и что поменять в кабинете
 
@@ -192,7 +211,8 @@ With an order (a demo order, nothing is charged): <ссылка>. Sign in to cla
 бы и у 1.3.0 из-за google.com). Проверку магазин проведёт заново.
 В кабинете заново вписать: «единственное назначение», обоснования `activeTab`, `scripting` и доступа к сайтам (раздел 2);
 политика — обновлённый `PRIVACY.md` (изменились п. 1.1, 2.1, 2.3, 3.1 и 6.1). Подробное описание — то, что переписано для
-1.3.0 (раздел 1), снимки и инструкции для проверяющих — без изменений.
+1.3.0 (раздел 1), снимки — без изменений; в инструкции для проверяющих — новый абзац про страницу активации по ключу
+(раздел 4).
 
 ### Что нового в 1.3.0 и что поменять в кабинете
 

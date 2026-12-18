@@ -46,6 +46,9 @@
 
 - Сессия уходит **только по вашему нажатию** и только на страницу вашего заказа на astrum.shop (или на страницу активации ключа на activate.astrum.shop, если подписку вам продал другой магазин ключом). Сайт сам запросить её
   не может.
+- Только у Claude и только если страница заказа об этом попросила (окно «Пройдём за вас»), вместе с сессией уходят сведения о вашем
+  браузере: cookie claude.ai с идентификаторами устройства и сеанса, подсказка маршрутизации, система и её версия, архитектура
+  и разрядность процессора, модель устройства, полная версия браузера и список его названий с версиями. Окну расширения и буферу обмена они не отдаются.
 - Расширение **ничего не хранит** и ничего не отправляет другим сайтам. Своего сервера у него нет.
 - Оно работает только на `claude.ai`, `chatgpt.com`, `grok.com`, `higgsfield.ai`, `google.com` (для Gemini — вход в сервис живёт на `google.com`), `astrum.shop` и `activate.astrum.shop`. Другие сайты, историю браузера и
   пароли не видит. Единственное исключение — адрес вкладки, на которой вы нажали значок: он нужен, чтобы узнать страницу
@@ -62,7 +65,7 @@
 | Доступ | Зачем |
 | --- | --- |
 | `activeTab` | узнать адрес вкладки, на которой вы нажали значок, и показать окно для страницы проверки личности Claude. Браузер выдаёт этот доступ только по вашему нажатию и только на эту вкладку; содержимое страниц расширение не читает и не меняет |
-| `cookies` | узнать, вошли ли вы в сервис, и прочитать сессию Claude, Grok, Higgsfield и Gemini (для Gemini — набор ваших cookie входа в Google) |
+| `cookies` | узнать, вошли ли вы в сервис, и прочитать сессию Claude, Grok, Higgsfield и Gemini (для Gemini — набор ваших cookie входа в Google); у Claude — ещё и семь cookie claude.ai со сведениями о браузере |
 | сайты `claude.ai`, `chatgpt.com`, `grok.com`, `higgsfield.ai` и `google.com` | узнать почту и тариф аккаунта, прочитать сессию ChatGPT и собрать сессию Gemini (с `google.com` — только cookie входа в Google и страницу вашего профиля `myaccount.google.com`). Доступ к `google.com` запрошен и по `http://`, и по `https://`: часть cookie входа в Google (`SID`, `HSID`, `APISID`) не помечена как защищённая, а браузер отдаёт такие cookie расширению только при доступе по `http://`. Сами запросы расширение отправляет только по `https://`. |
 | сайты `astrum.shop`, `activate.astrum.shop` и `scripting` | связать расширение со страницей вашего заказа или активации ключа, в том числе во вкладке, открытой до установки |
 
@@ -133,6 +136,7 @@ subscription they paid for on that account.
   complete that verification for you — a service of the store — and a button opens the page for ordering that service
   on the store's website. The extension only looks at the tab's address (the `activeTab` permission); it does not read
   or change the page.
+- For Claude only, and only if the order page asks for it (the identity-check window), details of your browser are passed with the session: claude.ai cookies that identify the device and the session, a routing hint, and what the browser reports: the operating system and its version, the processor architecture and bitness, the device model, the full browser version and the list of its brand names with versions. They are never given to the extension window or the clipboard.
 - The extension **stores nothing** and sends nothing to any other site. It has no server of its own.
 - It works only on `claude.ai`, `chatgpt.com`, `grok.com`, `higgsfield.ai`, `google.com`, `astrum.shop` and `activate.astrum.shop` — the one
   exception is the address of the tab you clicked on. Access to `google.com` is requested for both `http://` and `https://` addresses: some of Google's sign-in cookies (`SID`, `HSID`, `APISID`) are not marked Secure, and the browser hands such cookies to an extension only when it holds an `http://` permission for that host. The extension itself sends requests only over `https://`.

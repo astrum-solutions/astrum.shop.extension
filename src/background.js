@@ -31,6 +31,8 @@ if (typeof importScripts === 'function') importScripts('protocol.js', 'services.
     fetch: (url, init) => fetch(url, init),
     // Версия едет в пакет Gemini (`exporter_version`) — из манифеста, а не второй копией числа.
     version: manifest.version,
+    // Что браузер сообщает о себе: нужно для сведений о браузере, которые страница просит вместе с сессией Claude (`services.js`).
+    userAgent: { data: typeof navigator !== 'undefined' ? navigator.userAgentData : undefined, platform: typeof navigator !== 'undefined' ? navigator.platform : '' },
   })
   const router = root.AstrumRouter.createRouter({ reader, selfId: api.runtime.id, origins: ORIGINS, popupUrl: POPUP_URL })
 

@@ -19,12 +19,13 @@ const CHATGPT_PAGE = JSON.stringify({ user: { id: 'user-1', email: 'alexander@ex
  * настоящий манифест Chrome): схема адреса cookie берётся из пометки Secure (`_harness.visibleCookies`).
  * `redirects` — адрес → куда его уводит сайт (`res.url` ответа), `hang` — адреса, что не отвечают, пока не оборвут запрос.
  */
-function world({ jar = {}, pages = {}, clock = { t: 1_000_000 }, manifest = manifestOf('chrome'), redirects = {}, hang = [], failing = {}, version = '1.2.0', pageTimeoutMs } = {}) {
+function world({ jar = {}, pages = {}, clock = { t: 1_000_000 }, manifest = manifestOf('chrome'), redirects = {}, hang = [], failing = {}, version = '1.2.0', pageTimeoutMs, userAgent } = {}) {
   const calls = { cookies: [], fetch: [] }
   const reader = createReader({
     now: () => clock.t,
     version,
     pageTimeoutMs,
+    userAgent,
     cookies: {
       get: async (query) => {
         calls.cookies.push(query)
@@ -734,4 +735,102 @@ test('таблица сервисов: «Скопировать» есть у в
   // Gemini — в таблице и в списке окна: нет не «такого сервиса», а именно копирования.
   assert.ok(S.SERVICES.gemini && S.ORDER.includes('gemini'))
   for (const name of ['nope', '', '__proto__', 'constructor', 'toString', undefined, null, 7]) assert.equal(S.canCopy(name), false, String(name))
+})
+
+// ───── Сведения о браузере (только Claude, только по просьбе страницы) ─────
+
+const DEVICE = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d'
+const ACTIVITY = 'b1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d'
+const ORG = '9f965939-ae1e-4888-bbfc-4971886c3a73'
+const AJS = 'claudeai.v1.d4ee28b2-933f-41a4-90cd-26f1339d2f5d'
+const HINT = 'sk-ant-rh-aHR0cHM9c2Vzc2lvbi1oaW50_-'
+const CLAUDE_JAR = {
+  'https://claude.ai|sessionKey': SESSION_KEY,
+  'https://claude.ai|anthropic-device-id': DEVICE,
+  'https://claude.ai|activitySessionId': ACTIVITY,
+  'https://claude.ai|routingHint': HINT,
+  'https://claude.ai|lastActiveOrg': ORG,
+  'https://claude.ai|sessionKeyLC': '1791479568123',
+  'https://claude.ai|sessionKeyV3LC': '1791479568123',
+  'https://claude.ai|ajs_anonymous_id': AJS,
+}
+const HIGH = {
+  architecture: 'x86',
+  bitness: '64',
+  model: '',
+  platformVersion: '10.0.0',
+  uaFullVersion: '152.0.7977.54',
+  fullVersionList: [
+    { brand: 'Chromium', version: '152.0.7977.54' },
+    { brand: 'Not?A_Brand', version: '24.0.0.0' },
+    { brand: 'Google Chrome', version: '152.0.7977.54' },
+  ],
+}
+const chrome = (high = HIGH, platform = 'Windows') => ({ data: { platform, getHighEntropyValues: async () => high }, platform: 'Win32' })
+
+test('сведения о браузере: только Claude и только по просьбе страницы — иначе в ответе одна сессия', async () => {
+  const w = world({ jar: CLAUDE_JAR, userAgent: chrome() })
+  // Без просьбы — прежний ответ, ни одного нового запроса cookie.
+  assert.deepEqual(await w.reader.session('claude'), { ok: true, value: SESSION_KEY })
+  assert.deepEqual(await w.reader.session('claude', { profile: false }), { ok: true, value: SESSION_KEY })
+  assert.deepEqual(w.calls.cookies.map((c) => c.name).filter((n) => n !== 'sessionKey'), [])
+  // Другой сервис профиль не получает, даже если его просят.
+  const grok = world({ jar: { 'https://grok.com|sso': 'eyJ0eXAi.abc.def' }, userAgent: chrome() })
+  assert.deepEqual(await grok.reader.session('grok', { profile: true }), { ok: true, value: 'eyJ0eXAi.abc.def' })
+})
+
+test('сведения о браузере: cookie claude.ai, система и подсказки браузера — ровно в тех полях, что принимает сервер', async () => {
+  const w = world({ jar: CLAUDE_JAR, userAgent: chrome() })
+  const answer = await w.reader.session('claude', { profile: true })
+  assert.equal(answer.ok, true)
+  assert.equal(answer.value, SESSION_KEY)
+  assert.deepEqual(answer.profile, {
+    device_id: DEVICE,
+    activity_session_id: ACTIVITY,
+    routing_hint: HINT,
+    last_active_org: ORG,
+    session_key_lc: '1791479568123',
+    session_key_v3_lc: '1791479568123',
+    ajs_anonymous_id: AJS,
+    platform: 'Windows',
+    sec_ch_ua_arch: '"x86"',
+    sec_ch_ua_bitness: '"64"',
+    sec_ch_ua_model: '""',
+    sec_ch_ua_platform_version: '"10.0.0"',
+    sec_ch_ua_full_version: '"152.0.7977.54"',
+    sec_ch_ua_full_version_list: '"Chromium";v="152.0.7977.54", "Not?A_Brand";v="24.0.0.0", "Google Chrome";v="152.0.7977.54"',
+  })
+  // Читаем только свой сайт и только эти имена: чужие cookie claude.ai (cf_clearance, __cf_bm …) не трогаем.
+  const names = w.calls.cookies.map((c) => c.name).sort()
+  assert.deepEqual(names, ['activitySessionId', 'ajs_anonymous_id', 'anthropic-device-id', 'lastActiveOrg', 'routingHint', 'sessionKey', 'sessionKeyLC', 'sessionKeyV3LC'])
+  assert.ok(w.calls.cookies.every((c) => c.url === 'https://claude.ai'))
+})
+
+test('сведения о браузере: значение не из допустимых знаков не берём, сбой чтения профиль не роняет, сессия цела', async () => {
+  const dirty = { ...CLAUDE_JAR, 'https://claude.ai|routingHint': 'a b;c', 'https://claude.ai|lastActiveOrg': '"quoted"', 'https://claude.ai|sessionKeyLC': '' }
+  const w = world({ jar: dirty, userAgent: chrome() })
+  const answer = await w.reader.session('claude', { profile: true })
+  assert.equal(answer.value, SESSION_KEY)
+  assert.equal('routing_hint' in answer.profile, false)
+  assert.equal('last_active_org' in answer.profile, false)
+  assert.equal('session_key_lc' in answer.profile, false)
+  assert.equal(answer.profile.device_id, DEVICE)
+
+  // Браузер не отдал подробности — остаются cookie и система.
+  const noHigh = world({ jar: CLAUDE_JAR, userAgent: { data: { platform: 'macOS', getHighEntropyValues: async () => { throw new Error('denied') } }, platform: 'MacIntel' } })
+  const partial = await noHigh.reader.session('claude', { profile: true })
+  assert.equal(partial.profile.platform, 'macOS')
+  assert.equal(partial.profile.device_id, DEVICE)
+  assert.equal('sec_ch_ua_arch' in partial.profile, false)
+
+  // Нет ни cookie, ни сведений о браузере — отдаём одну сессию, профиля в ответе нет.
+  const bare = world({ jar: { 'https://claude.ai|sessionKey': SESSION_KEY }, userAgent: {} })
+  assert.deepEqual(await bare.reader.session('claude', { profile: true }), { ok: true, value: SESSION_KEY })
+})
+
+test('сведения о браузере: Firefox без userAgentData — система по navigator.platform, Linux и неизвестное — без системы', async () => {
+  const firefox = world({ jar: CLAUDE_JAR, userAgent: { platform: 'MacIntel' } })
+  assert.equal((await firefox.reader.session('claude', { profile: true })).profile.platform, 'macOS')
+  const linux = world({ jar: CLAUDE_JAR, userAgent: { data: { platform: 'Linux', getHighEntropyValues: async () => HIGH }, platform: 'Linux x86_64' } })
+  assert.equal('platform' in (await linux.reader.session('claude', { profile: true })).profile, false)
 })
