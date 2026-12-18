@@ -96,9 +96,9 @@
   }
 
   /**
-   * Почта аккаунта со страницы `myaccount.google.com/?authuser=…`: внутри её HTML Google кладёт `WIZ_global_data.oPEP7c`
-   * — выбранный сейчас адрес. Нашли одну (она же выбранная) — возвращаем, несколько или ноль — `null`: при двух почтах
-   * нельзя узнать, которая на самом деле в фокусе.
+   * Почта аккаунта со страницы Google (страница Gemini `gemini.google.com/app` или профиль `myaccount.google.com`): внутри
+   * её HTML Google кладёт `WIZ_global_data.oPEP7c` — выбранный сейчас адрес. Нашли одну (она же выбранная) — возвращаем,
+   * несколько или ноль — `null`: при двух почтах нельзя узнать, которая на самом деле в фокусе.
    */
   function googleEmail(html) {
     if (typeof html !== 'string' || !html) return null
@@ -188,9 +188,19 @@
       // ⚠️ `cookies-all` — отдельный тип: быстрое чтение по cookie для «вошли / не вошли», а в саму сессию (по нажатию)
       // `reader.session` собирает весь набор в формате приёма заказа с почтой аккаунта внутри.
       session: { type: 'cookies-all', domain: 'google.com', loginNames: ['SID', 'HSID', 'APISID'] },
-      // Почта аккаунта — страницей `myaccount.google.com/?authuser=0`: это HTML, в нём `WIZ_global_data.oPEP7c` — выбранная
+      // Почта аккаунта — страницей САМОГО Gemini `gemini.google.com/app`: это HTML, в нём `WIZ_global_data.oPEP7c` — выбранная
       // почта (одна). JSON-ручки у Google для этого нет. Полный адрес уходит в сессию по нажатию, в окно — под маской.
-      account: { type: 'account-page', url: 'https://myaccount.google.com/?authuser=0', read: googleEmail },
+      // ⚠️⚠️ Запасной адрес — профиль `myaccount.google.com/?authuser=0` (тот же `oPEP7c`), и ТОЛЬКО запасной. Первой сборкой
+      // (1.4.0) он был единственным, а на живом аккаунте 18.12.2026 Chrome 159 получал от него 429 на запрос расширения —
+      // «Не получилось прочитать сессию» на каждом нажатии, при том что страница Gemini в тот же миг отвечала 200 и отдавала
+      // ровно одну почту. Профиль спрашиваем, лишь когда страница Gemini не ответила или почты на ней нет (например,
+      // Gemini недоступен в стране человека).
+      account: {
+        type: 'account-page',
+        url: 'https://gemini.google.com/app',
+        fallbackUrl: 'https://myaccount.google.com/?authuser=0',
+        read: googleEmail,
+      },
       // Тариф не читаем: тариф Google AI (Pro, AI Ultra) лежит за отдельной страницей `gemini.google.com/app/subscriptions`,
       // доступа к ней в заявленном виде мало — без него чип врал бы. Чипа тарифа у Gemini нет.
       // ⚠️⚠️ «Скопировать» у Gemini НЕТ (`copy: false`): в буфер обмена лёг бы весь вход в Google целиком, а вставить его
@@ -323,25 +333,68 @@
     return Boolean(spec) && spec.copy !== false
   }
 
-  // ───── Сведения о браузере (только Claude) ─────
+  // ───── Сведения о браузере ─────
   //
-  // Вместе с сессией Claude расширение может передать странице заказа ещё и то, что claude.ai сам помечает этот браузер при входе:
-  // идентификаторы устройства, сеанса и аналитики (cookie claude.ai), «подсказку маршрутизации», последнюю организацию и то, что браузер
-  // сам сообщает сайтам, — систему и её версию, архитектуру и разрядность, модель устройства, версию браузера и список его названий.
-  // Магазин использует их только в запросах к вашему аккаунту — чтобы они шли с теми же сведениями, что и ваши. Читаем по нажатию «Передать сессию» и сразу отдаём, не храним.
+  // Вместе с сессией расширение может передать странице заказа то, что сервис сам ставит этому браузеру, и то, что браузер сам
+  // сообщает сайтам. Магазин использует их только в запросах к вашему аккаунту — чтобы они шли с теми же сведениями, что и ваши.
+  // Читаем по нажатию «Передать сессию» и сразу отдаём, не храним. По сервисам:
+  // - у всех четырёх (Claude, ChatGPT, Grok, Higgsfield) — система (Windows или macOS) и языки браузера в его порядке;
+  // - номер устройства, который сервис сам ставит браузеру: у Claude — семь cookie claude.ai (устройство, сеанс, аналитика, подсказка
+  //   маршрутизации, последняя организация, отметки входа), у ChatGPT — `oai-did`, у Grok — `grok_device_id`; у Higgsfield такого номера нет;
+  // - только у Claude — подробности, которые claude.ai сам просит у браузера: архитектура, разрядность, модель, версия системы и браузера.
+  //   Остальные три сайта их у браузера не просят — и мы не берём.
+  // У Gemini — ничего: его сессию магазин передаёт как есть, сведения о браузере ей не нужны.
   // ⚠️ Отдаём странице ТОЛЬКО если страница сама об этом попросила (`protocol.heard`: `profile`), и никогда — окну расширения.
+  // ⚠️ Список сервисов — ровно `protocol.PROFILE_SERVICES` (скрипт страницы таблицы сервисов не видит); сверяет `tests/build.test.mjs`.
 
-  /** Cookie claude.ai → имя поля, в котором страница получит значение. Новое имя — сюда, `host_permissions` уже есть. */
-  const CLAUDE_PROFILE_COOKIES = {
-    'anthropic-device-id': 'device_id',
-    activitySessionId: 'activity_session_id',
-    routingHint: 'routing_hint',
-    lastActiveOrg: 'last_active_org',
-    sessionKeyLC: 'session_key_lc',
-    sessionKeyV3LC: 'session_key_v3_lc',
-    ajs_anonymous_id: 'ajs_anonymous_id',
+  const PROFILE = {
+    claude: {
+      url: 'https://claude.ai',
+      /** Cookie сервиса → имя поля, в котором страница получит значение. Новое имя — сюда, `host_permissions` уже есть. */
+      cookies: {
+        'anthropic-device-id': 'device_id',
+        activitySessionId: 'activity_session_id',
+        routingHint: 'routing_hint',
+        lastActiveOrg: 'last_active_org',
+        sessionKeyLC: 'session_key_lc',
+        sessionKeyV3LC: 'session_key_v3_lc',
+        ajs_anonymous_id: 'ajs_anonymous_id',
+      },
+      hints: true,
+    },
+    chatgpt: { url: 'https://chatgpt.com', cookies: { 'oai-did': 'device_id' }, hints: false },
+    grok: { url: 'https://grok.com', cookies: { grok_device_id: 'device_id' }, hints: false },
+    higgsfield: { url: 'https://higgsfield.ai', cookies: {}, hints: false },
   }
-  const CLAUDE_PROFILE_URL = 'https://claude.ai'
+
+  /** Что читать о браузере для сервиса — или `null`, если сервису сведения о браузере не нужны (Gemini, незнакомый). */
+  function profileOf(service) {
+    return Object.prototype.hasOwnProperty.call(PROFILE, service) ? PROFILE[service] : null
+  }
+
+  const CLAUDE_PROFILE_COOKIES = PROFILE.claude.cookies
+  const CLAUDE_PROFILE_URL = PROFILE.claude.url
+
+  /** Языковой тег, как его пишет браузер: `ru`, `ru-RU`, `zh-Hant-TW`. */
+  const LANGUAGE_TAG = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8}){0,3}$/
+  /** Сколько языков берём: столько и сайт примет. */
+  const LANGUAGES_MAX = 8
+
+  /**
+   * Языки браузера в его порядке (`navigator.languages`) строкой через запятую — `"ru-RU,ru,en-US,en"`, или `null`. Сайты видят их в
+   * заголовке `Accept-Language`; странный тег пропускаем, повторы убираем.
+   */
+  function clientLanguages(list) {
+    if (!Array.isArray(list)) return null
+    const out = []
+    for (const item of list) {
+      const tag = typeof item === 'string' ? item.trim() : ''
+      if (!LANGUAGE_TAG.test(tag) || out.includes(tag)) continue
+      out.push(tag)
+      if (out.length >= LANGUAGES_MAX) break
+    }
+    return out.length ? out.join(',') : null
+  }
 
   /** Знаки, которые допускает значение cookie (RFC 6265): ни пробела, ни кавычки, ни `;`, ни запятой, ни `\`. */
   const COOKIE_VALUE = /^[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]{1,2048}$/
@@ -398,7 +451,7 @@
     return out
   }
 
-  const api = { SERVICES, ORDER, serviceOfCookie, planOf, planLabel, validEmail, googleEmail, signedInByCookies, googleExport, canCopy, CLAUDE_PROFILE_COOKIES, CLAUDE_PROFILE_URL, profileCookieValue, clientPlatform, uaHints }
+  const api = { SERVICES, ORDER, serviceOfCookie, planOf, planLabel, validEmail, googleEmail, signedInByCookies, googleExport, canCopy, PROFILE, profileOf, CLAUDE_PROFILE_COOKIES, CLAUDE_PROFILE_URL, profileCookieValue, clientPlatform, clientLanguages, uaHints }
   root.AstrumServices = api
   if (typeof module !== 'undefined' && module.exports) module.exports = api
 })(typeof globalThis !== 'undefined' ? globalThis : self)

@@ -187,7 +187,7 @@ test('незнакомое сообщение остаётся без ответ
   assert.equal(await router.handle(null, ourTab()), undefined)
 })
 
-test('сведения о браузере: странице — только Claude и только по её просьбе, окну — никогда', async () => {
+test('сведения о браузере: странице — у четырёх сервисов и только по её просьбе, у Gemini — нет, окну — никогда', async () => {
   const { router, asked } = make()
   // Просьба страницы про Claude: профиль едет вместе с сессией.
   assert.deepEqual(await router.handle({ type: 'session', service: 'claude', profile: true }, ourTab()), {
@@ -198,13 +198,26 @@ test('сведения о браузере: странице — только Cl
   // Не просила — читать профиль не просим вовсе.
   assert.deepEqual(await router.handle({ type: 'session', service: 'claude' }, ourTab()), { ok: true, value: 'SECRET-claude' })
   assert.deepEqual(await router.handle({ type: 'session', service: 'claude', profile: 'yes' }, ourTab()), { ok: true, value: 'SECRET-claude' })
-  // Чужой сервис — профиль не просим, даже если страница настаивает.
-  assert.deepEqual(await router.handle({ type: 'session', service: 'grok', profile: true }, ourTab()), { ok: true, value: 'SECRET-grok' })
+  // ChatGPT, Grok и Higgsfield — так же, по просьбе страницы.
+  for (const service of ['chatgpt', 'grok', 'higgsfield']) {
+    assert.deepEqual(await router.handle({ type: 'session', service, profile: true }, ourTab()), {
+      ok: true,
+      value: 'SECRET-' + service,
+      profile: { device_id: 'DEVICE-' + service },
+    })
+  }
+  // Gemini — профиль не просим, даже если страница настаивает: у его сессии сведений о браузере нет.
+  assert.deepEqual(await router.handle({ type: 'session', service: 'gemini', profile: true }, ourTab()), { ok: true, value: 'SECRET-gemini' })
   // Своё окно — только сессия: «Скопировать» кладёт в буфер одну её.
   assert.deepEqual(await router.handle({ type: 'session', service: 'claude', profile: true }, ourPopup), { ok: true, value: 'SECRET-claude' })
+  assert.deepEqual(await router.handle({ type: 'session', service: 'chatgpt', profile: true }, ourPopup), { ok: true, value: 'SECRET-chatgpt' })
   assert.deepEqual(
     asked.filter((a) => a[0] === 'session'),
-    [['session', 'claude', 'с профилем'], ['session', 'claude'], ['session', 'claude'], ['session', 'grok'], ['session', 'claude']]
+    [
+      ['session', 'claude', 'с профилем'], ['session', 'claude'], ['session', 'claude'],
+      ['session', 'chatgpt', 'с профилем'], ['session', 'grok', 'с профилем'], ['session', 'higgsfield', 'с профилем'],
+      ['session', 'gemini'], ['session', 'claude'], ['session', 'chatgpt'],
+    ]
   )
 })
 

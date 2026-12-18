@@ -92,12 +92,15 @@ Argon») — описание называло шесть сайтов спис�
 
 ## 2. Конфиденциальность (Privacy practices)
 
+⚠️ Каждое поле этой вкладки в кабинете — не длиннее 1 000 знаков (счётчик под полем; при подаче 1.4.2 обоснование `cookies` в него
+не влезло). Сторожит `tests/build.test.mjs`.
+
 Ответы — по-английски: их читают проверяющие.
 
 ### Единственное назначение (Single purpose)
 
 ```text
-The extension is a companion for customers of the astrum.shop store, which activates AI subscriptions (Claude, ChatGPT, Grok, Higgsfield, Gemini) on the customer's own account. It does two things, both only on the user's click. 1) It passes the sign-in session of the customer's own account into their own order on astrum.shop (or, when another shop sold the customer the subscription as a key, into the activation page of that key on activate.astrum.shop, the store's own subdomain); the store uses the session only to activate the subscription the customer has paid for. For Gemini the session is the set of cookies of the customer's own sign-in to Google (google.com): Google has no single cookie that by itself carries the sign-in, and the provider needs the whole set. 2) On Claude's identity-verification page (https://portal.anthropic.com/verify) its window offers the store's service of completing that verification for the customer, with a button that opens the page for ordering that service on the store's website in a new tab. For Claude, when the store's identity-check window asks for it, the extension also passes with the session details of the user's own browser (a few claude.ai cookies that identify the browser — anthropic-device-id, activitySessionId, ajs_anonymous_id, routingHint, lastActiveOrg, sessionKeyLC, sessionKeyV3LC — and what the browser reports to sites: the operating system and its version, the processor architecture and bitness, the device model, the full browser version and the list of its brand names with versions), so that the store's requests to the user's account carry the same details as the user's own. Apart from the sign-in data of those five services, nothing is read from the content of any site, nothing is stored, and the extension sends nothing to any server: the session goes only to the user's own order page and only when the user clicks «Передать сессию» (Pass the session) or «Скопировать» (Copy), and that page is opened only when the user clicks «Пройти за меня» (Do it for me). The source code is open: https://github.com/astrum-solutions/astrum.shop.extension
+The extension is a companion for customers of the astrum.shop store, which activates AI subscriptions (Claude, ChatGPT, Grok, Higgsfield, Gemini) on the customer's own account. Only on the user's click it: 1) passes the sign-in session of the user's own account into their own order on astrum.shop (or the key activation page on activate.astrum.shop), used only to activate the paid subscription; for Gemini, the user's Google sign-in cookies; 2) on Claude's identity-verification page (portal.anthropic.com/verify) offers the store's service of completing that verification. For Claude, ChatGPT, Grok and Higgsfield, when the store's order page asks for it, it also passes the operating system, the browser languages and the device number the service gives the browser; for Claude also the system and its version, architecture and bitness, device model, full browser version and brand names. Nothing is stored. Source: https://github.com/astrum-solutions/astrum.shop.extension
 ```
 
 ### Обоснование доступа `activeTab`
@@ -109,7 +112,7 @@ Used only when the user clicks the extension's toolbar icon. The popup reads the
 ### Обоснование доступа `cookies`
 
 ```text
-1) To know whether the user is signed in to claude.ai, chatgpt.com, grok.com, higgsfield.ai or Google (google.com, for Gemini), so that the popup and the order page show the right state and the right button. 2) To read the session cookie of claude.ai (sessionKey), grok.com (sso) and higgsfield.ai (__client), and to assemble the Gemini session from the set of the user's own sign-in cookies for Google (google.com), at the moment the user clicks «Передать сессию» (Pass the session) or «Скопировать» (Copy); the Gemini session is never copied, only passed to the order page. 3) For Claude only, at the same click and only when the store's order page asks for it (the identity-check window), to read seven more claude.ai cookies that identify the user's own browser (anthropic-device-id, activitySessionId, ajs_anonymous_id, routingHint, lastActiveOrg, sessionKeyLC, sessionKeyV3LC) and pass them to the order page together with the session; they are never given to the popup or put on the clipboard, and are not stored. cookies.onChanged is used only to refresh the signed-in state when the user signs in or out. Cookies of any other site are not accessible to the extension.
+1) To show whether the user is signed in to claude.ai, chatgpt.com, grok.com, higgsfield.ai or Google (google.com, for Gemini). 2) To read the session cookie of claude.ai (sessionKey), grok.com (sso) and higgsfield.ai (__client), and to assemble the Gemini session from the user's own Google sign-in cookies, only on the user's click («Передать сессию» — Pass the session, «Скопировать» — Copy); the Gemini session is never copied. 3) At the same click and only when the store's order page asks for it, to read the cookies that identify the user's own browser to the service — claude.ai: anthropic-device-id, activitySessionId, ajs_anonymous_id, routingHint, lastActiveOrg, sessionKeyLC, sessionKeyV3LC; chatgpt.com: oai-did; grok.com: grok_device_id — and pass them to the order page with the session; they are never given to the popup or put on the clipboard, and are not stored. cookies.onChanged only refreshes the signed-in state. Other sites' cookies are not accessible.
 ```
 
 ### Обоснование доступа `scripting`
@@ -121,7 +124,7 @@ Used only in runtime.onInstalled (install and update) to inject the extension's 
 ### Обоснование доступа к сайтам (Host permissions)
 
 ```text
-claude.ai, chatgpt.com, grok.com, higgsfield.ai and google.com are the five services whose subscriptions the store activates (Gemini lives on google.com). The extension requests the user's own account e-mail and plan name from the service — they are shown to the user in the popup (the e-mail only in masked form) so that the user can see which account's session they are passing — and, for ChatGPT, reads the session from the service's session endpoint when the user clicks. On google.com the extension reads only the set of the user's own sign-in cookies for Google (to assemble the Gemini session) and the user's profile page myaccount.google.com (to learn which e-mail is currently selected); your Gmail, Drive, Calendar and other Google services are not read. astrum.shop and activate.astrum.shop are the store's own sites (activate.astrum.shop is the page where a subscription bought from another shop as a key is activated): the content script runs only there, listens only on an order page (astrum.shop/order/<id>) or a key activation page (activate.astrum.shop/a/<id>), tells the popup which order is open and which service's session it is waiting for, and puts the session into the order form when the user clicks. The google.com host is requested as a wildcard (*.google.com), for both http:// and https:// addresses: Google's sign-in cookies for the account are spread across subdomains, and Chrome's cookies API filters by the extension's host permissions — and by the cookie's scheme: cookies without the Secure flag (SID, HSID, APISID) are handed to an extension only when it holds an http:// permission for the host, those with it only for https://. The extension itself sends requests only over https://. No other wildcard hosts and no other sites are requested.
+claude.ai, chatgpt.com, grok.com, higgsfield.ai and google.com are the five services whose subscriptions the store activates (Gemini lives on google.com). The extension asks them for the user's own account e-mail and plan, shown in the popup (the e-mail masked) so the user sees whose session they pass, and for ChatGPT reads the session from its session endpoint on click. On google.com it reads only the user's Google sign-in cookies and the Gemini page gemini.google.com for the selected e-mail (fallback: myaccount.google.com); Gmail, Drive and other Google services are not read. astrum.shop and activate.astrum.shop are the store's own sites: the content script runs only there, on an order page or a key activation page, and puts the session into the order form on the user's click. *.google.com is requested for http:// and https://: sign-in cookies without the Secure flag (SID, HSID, APISID) reach an extension only with an http:// permission. Requests go only over https://.
 ```
 
 ### Удалённый код (Remote code)
@@ -133,7 +136,7 @@ claude.ai, chatgpt.com, grok.com, higgsfield.ai and google.com are the five serv
 Отмечены три пункта:
 
 - **Personally identifiable information** — адрес почты аккаунта (показывается в окне под маской);
-- **Authentication information** — сессия сервиса (уходит в заказ по нажатию) и, только у Claude и по просьбе страницы заказа, сведения о браузере (cookie claude.ai с идентификаторами устройства и сеанса, система и её версия, архитектура и разрядность процессора, модель устройства, полная версия браузера и список его названий с версиями; уходят вместе с сессией, не хранятся);
+- **Authentication information** — сессия сервиса (уходит в заказ по нажатию) и, по просьбе страницы заказа, сведения о браузере: у Claude, ChatGPT, Grok и Higgsfield — система и языки браузера, номер устройства сервиса (у ChatGPT — cookie oai-did, у Grok — grok_device_id); у Claude ещё cookie claude.ai с идентификаторами устройства и сеанса, система и её версия, архитектура и разрядность процессора, модель устройства, полная версия браузера и список его названий с версиями (уходят вместе с сессией, не хранятся);
 - **Web history** — адрес вкладки, на которой нажали значок (читается в момент нажатия, чтобы узнать страницу проверки
   личности Claude; не сохраняется и не передаётся). Правила магазина относят к данным о посещениях и адреса, с
   которыми браузер имеет дело, и требуют раскрывать их, даже если они обрабатываются только на устройстве; в кабинете
@@ -182,6 +185,25 @@ With an order (a demo order, nothing is charged): <ссылка>. Sign in to cla
 1. `PRIVACY.md` и этот файл соответствуют тому, что расширение делает сейчас.
 2. Архив собран командой `node pack.mjs chrome --zip` (тесты зелёные), номер версии новый.
 3. Снимки соответствуют тому, как расширение выглядит сейчас.
+
+### Что нового в 1.4.2 и что поменять в кабинете
+
+Новое: сведения о браузере (с 1.4.1 — только у Claude) расширение теперь может передать странице заказа и вместе с сессией
+ChatGPT, Grok и Higgsfield: система (Windows или macOS), языки браузера (`navigator.languages`) и номер устройства, который
+сервис сам ставит браузеру (ChatGPT — cookie `oai-did`, Grok — cookie `grok_device_id`; у Higgsfield такого номера нет). У
+Claude к прежнему (семь cookie claude.ai и то, что браузер сообщает о себе: система и её версия, архитектура и разрядность
+процессора, модель устройства, полная версия браузера и список его названий с версиями) добавились языки браузера. Подробности
+о системе и браузере — только у Claude: остальные три сайта их у браузера не просят. У Gemini сведений о браузере нет. Как и
+раньше — только по нажатию и только если страница заказа попросила, окну расширения и буферу обмена не отдаются, не хранятся.
+Новых доступов нет: `cookies`, `https://chatgpt.com/*` и `https://grok.com/*` уже запрошены — предупреждения при обновлении не
+будет, но проверку магазин проведёт заново.
+Ещё в 1.4.2: почту аккаунта Google для Gemini расширение берёт со страницы самого Gemini (`gemini.google.com/app`), профиль
+`myaccount.google.com` — только запасной, и к Google — один запрос на нажатие (профиль отвечал расширению 429).
+В кабинете заново вписать: «единственное назначение», обоснования `cookies` и доступа к сайтам (раздел 2: сведения о браузере у
+четырёх сервисов, почта Gemini со страницы Gemini; все три сокращены под лимит поля 1 000 знаков), виды данных (в
+«Authentication information» — про четыре сервиса); политика — обновлённый `PRIVACY.md` (изменились п. 2.1, 3.2 и 6.1, обе
+версии языков). Подробное описание (раздел 1) — абзац про сведения о браузере переписан; снимки — без изменений. Если 1.4.1
+ещё на проверке — отменить её и загрузить архив 1.4.2 (в нём всё, что было в 1.4.1).
 
 ### Что нового в 1.4.1 и что поменять в кабинете
 

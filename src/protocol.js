@@ -38,6 +38,17 @@
 
   const SERVICE_IDS = ['claude', 'chatgpt', 'grok', 'higgsfield', 'gemini']
 
+  /**
+   * Сервисы, у которых вместе с сессией бывают сведения о браузере (что именно читаем — `services.js`, `PROFILE`). У Gemini их нет:
+   * его сессия уходит как есть. Страница получит их, только если сама попросила (`heard`: `profile`).
+   */
+  const PROFILE_SERVICES = ['claude', 'chatgpt', 'grok', 'higgsfield']
+
+  /** Страница просит сведения о браузере вместе с сессией этого сервиса — и они у него бывают. Только явное `true`. */
+  function wantsProfile(flag, service) {
+    return flag === true && PROFILE_SERVICES.includes(service)
+  }
+
   /** Этап заказа, как его называет страница: ждёт сессию · сессия уже в форме · активация идёт. */
   const STAGES = ['need', 'have', 'running']
 
@@ -175,9 +186,9 @@
     const wants = serviceOrNull(data.wants)
     const stage = stageOrNull(data.stage)
     if (!wants || !stage) return NO_ORDER
-    // `profile` — страница просит вместе с сессией Claude ещё и сведения о браузере (окно «Пройдём за вас»). Только у Claude и только
-    // явное `true`: обычная передача сессии для включения подписки их не получает.
-    return { id, wants, stage, order: cleanOrder(order, orderNoOf(id)), profile: data.profile === true && wants === 'claude' }
+    // `profile` — страница просит вместе с сессией ещё и сведения о браузере (`wantsProfile`: Claude, ChatGPT, Grok, Higgsfield; только явное
+    // `true`): без просьбы передача сессии их не получает.
+    return { id, wants, stage, order: cleanOrder(order, orderNoOf(id)), profile: wantsProfile(data.profile, wants) }
   }
 
   /**
@@ -317,6 +328,8 @@
     MARKER_ATTR,
     SESSION_EVENT,
     SERVICE_IDS,
+    PROFILE_SERVICES,
+    wantsProfile,
     STAGES,
     serviceOrNull,
     stageOrNull,

@@ -420,12 +420,16 @@ test('ссылки на бота в общем языке расширения �
   for (const value of strings) assert.equal(/t\.me|telegram|astrumshopbot/i.test(value), false, value)
 })
 
-test('сведения о браузере страница просит явным `profile: true` и только у Claude', () => {
+test('сведения о браузере страница просит явным `profile: true` — у Claude, ChatGPT, Grok и Higgsfield; у Gemini их нет', () => {
   const asks = (wants, profile) => P.heard({ wants, stage: 'need', order: { id: ORDER_ID, title: 'T', plan: 'P', eta: '' }, ...(profile === undefined ? {} : { profile }) }, ORDER_PATH)
-  assert.equal(asks('claude', true).profile, true)
-  // Не просила, просила «как-нибудь» или про чужой сервис — не получает: подтягивать на «truthy» нельзя.
-  for (const value of [undefined, false, 'true', 1, {}, null]) assert.equal(asks('claude', value).profile, false, String(value))
-  for (const wants of ['chatgpt', 'grok', 'higgsfield', 'gemini']) assert.equal(asks(wants, true).profile, false, wants)
+  for (const wants of ['claude', 'chatgpt', 'grok', 'higgsfield']) {
+    assert.equal(asks(wants, true).profile, true, wants)
+    // Не просила или просила «как-нибудь» — не получает: подтягивать на «truthy» нельзя.
+    for (const value of [undefined, false, 'true', 1, {}, null]) assert.equal(asks(wants, value).profile, false, `${wants} ${String(value)}`)
+  }
+  // У Gemini сведений о браузере нет вовсе: просьба страницы ничего не значит.
+  assert.equal(asks('gemini', true).profile, false)
+  assert.deepEqual(P.PROFILE_SERVICES, ['claude', 'chatgpt', 'grok', 'higgsfield'])
   // Рассказ не о заказе — не слушаем и просьбу: она не пережила бы NO_ORDER.
   assert.equal(P.heard({ wants: 'claude', stage: 'need', profile: true, order: { id: ORDER_ID } }, '/'), P.NO_ORDER)
   assert.equal(P.NO_ORDER.profile, false)

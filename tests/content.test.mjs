@@ -575,19 +575,23 @@ test('сведения о браузере: страница не просила
   assert.deepEqual(plain(page.delivered), [{ service: 'claude', value: SESSION }])
 })
 
-test('сведения о браузере: просьба держится только у Claude — рассказ про другой сервис с `profile: true` её не несёт', async () => {
-  const asked = []
-  const page = mountContent({
-    background: (message) => {
-      if (message.type === 'session') asked.push(message)
-      if (message.type === 'session') return { ok: true, value: 'chatgpt-session' }
-      if (message.type === 'status') return { services: { chatgpt: { signedIn: true } } }
-      return null
-    },
+// Просьба страницы держится у Claude, ChatGPT, Grok и Higgsfield — и не держится у Gemini: его сессия уходит как есть. Краснеет, если
+// скрипт страницы снова пропускает просьбу только у Claude или начинает нести её и Gemini.
+for (const [service, carried] of [['chatgpt', true], ['grok', true], ['higgsfield', true], ['gemini', false]]) {
+  test(`сведения о браузере: просьба страницы у ${service} — ${carried ? 'доходит до фона' : 'не доходит: у Gemini их нет'}`, async () => {
+    const asked = []
+    const page = mountContent({
+      background: (message) => {
+        if (message.type === 'session') asked.push(message)
+        if (message.type === 'session') return { ok: true, value: `${service}-session` }
+        if (message.type === 'status') return { services: { [service]: { signedIn: true } } }
+        return null
+      },
+    })
+    page.hello({ wants: service, stage: 'need', profile: true })
+    await settle()
+    page.click({ service })
+    await settle()
+    assert.deepEqual(plain(asked), [{ type: 'session', service, profile: carried }])
   })
-  page.hello({ wants: 'chatgpt', stage: 'need', profile: true })
-  await settle()
-  page.click({ service: 'chatgpt' })
-  await settle()
-  assert.deepEqual(plain(asked), [{ type: 'session', service: 'chatgpt', profile: false }])
-})
+}

@@ -55,9 +55,9 @@
         // сессию которого в буфер не кладут (Gemini — весь вход в Google, вставить некуда), окну её не отдаём вовсе,
         // даже если «Скопировать» кто-то вызовет в обход кнопки. Странице заказа — как у всех (`who === 'page'`).
         if (who === 'popup' && !S.canCopy(service)) return { ok: false, code: 'not_copyable' }
-        // ⚠️⚠️ Сведения о браузере (`profile`, только Claude) — лишь скрипту страницы и лишь если страница о них попросила
-        // (`protocol.heard`: `profile`); своему окну — никогда: «Скопировать» кладёт в буфер одну сессию.
-        const wantsProfile = who === 'page' && service === 'claude' && message.profile === true
+        // ⚠️⚠️ Сведения о браузере (`profile`; Claude, ChatGPT, Grok, Higgsfield — `protocol.wantsProfile`) — лишь скрипту страницы и лишь если
+        // страница о них попросила (`protocol.heard`: `profile`); своему окну — никогда: «Скопировать» кладёт в буфер одну сессию.
+        const wantsProfile = who === 'page' && P.wantsProfile(message.profile, service)
         const answer = await reader.session(service, { profile: wantsProfile })
         if (who === 'page' && tabOf(sender) !== null) {
           if (answer && answer.ok) released.set(tabOf(sender), { service, at: now() })

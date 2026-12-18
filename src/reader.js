@@ -32,7 +32,8 @@
     /** Версия расширения — она едет в пакет Gemini (`exporter_version`); окну, которое сессию не собирает, не нужна. */
     const version = typeof deps.version === 'string' ? deps.version : ''
     const pageTimeoutMs = Number.isFinite(deps.pageTimeoutMs) ? deps.pageTimeoutMs : PAGE_TIMEOUT_MS
-    /** Что браузер сообщает о себе: `{ data: navigator.userAgentData, platform: navigator.platform }` (у Firefox `data` нет). */
+    /** Что браузер сообщает о себе: `{ data: navigator.userAgentData, platform: navigator.platform, languages: navigator.languages }`
+     *  (у Firefox `data` нет). */
     const userAgent = deps.userAgent && typeof deps.userAgent === 'object' ? deps.userAgent : {}
     /** service → { at, account, plan } — только почта под маской и название тарифа. */
     const accounts = new Map()
@@ -55,9 +56,9 @@
     }
 
     /**
-     * Страница аккаунта Google (`myaccount.google.com/?authuser=0`, отдаёт HTML): `{ text }` — прочитали, `{ login: true }`
-     * — Google увёл на другой адрес (страница входа: cookie лежат, а вход уже не действует), `null` — не ответила
-     * (сеть, не 2xx, дольше `pageTimeoutMs`).
+     * Страница Google с почтой аккаунта (`gemini.google.com/app`, запасная — `myaccount.google.com/?authuser=0`; обе
+     * отдают HTML): `{ text }` — прочитали, `{ login: true }` — Google увёл на другой адрес (страница входа: cookie
+     * лежат, а вход уже не действует), `null` — не ответила (сеть, не 2xx — например, 429 —, дольше `pageTimeoutMs`).
      * ⚠️ «Увёл на другой адрес» — это «не вошли», а не «не смогли прочитать»: иначе человек с протухшим входом ходил бы
      * по кругу «Передать — не получилось». Сверяем адрес ответа с адресом запроса (после всех переходов).
      */
@@ -79,12 +80,24 @@
       }
     }
 
-    /** Почта аккаунта со страницы (`spec.account.read` разбирает HTML) или `null`; увели на вход — `{ login: true }`. */
+    /**
+     * Почта аккаунта со страницы (`spec.account.read` разбирает HTML) или `null`; увели на вход — `{ login: true }`.
+     * ⚠️⚠️ Адреса — по очереди, а не разом: основной (`url`), и только если он не ответил или почты на нём нет — запасной
+     * (`fallbackUrl`). Ответ 429 профиля Google (18.12.2026) оставил человека без Gemini на каждом нажатии; лишний запрос
+     * к Google — это и есть повод для такого отказа, поэтому второй адрес спрашиваем лишь в нужде. Увели на вход с
+     * ПЕРВОГО адреса — «не вошли» сразу, запасной не спрашиваем: вход у Google один на оба.
+     */
     async function readPageEmail(spec) {
-      const page = await fetchPage(spec.account.url)
-      if (!page) return { email: null }
-      if (page.login) return { login: true }
-      return { email: typeof spec.account.read === 'function' ? spec.account.read(page.text) : null }
+      const urls = [spec.account.url]
+      if (spec.account.fallbackUrl) urls.push(spec.account.fallbackUrl)
+      for (const url of urls) {
+        const page = await fetchPage(url)
+        if (!page) continue
+        if (page.login) return { login: true }
+        const email = typeof spec.account.read === 'function' ? spec.account.read(page.text) : null
+        if (email) return { email }
+      }
+      return { email: null }
     }
 
     /**
@@ -190,7 +203,7 @@
           const found = session && session.parsed ? session : await readSession(service)
           return found.state === 'in' ? keepAbout(service, P.dig(found.parsed, spec.account.path), found.parsed) : NOBODY
         }
-        // Google: почта — страницей `myaccount.google.com` (HTML, `WIZ_global_data.oPEP7c`), JSON-ручки нет.
+        // Google: почта — страницей Gemini, запасная — профиль (HTML, `WIZ_global_data.oPEP7c`), JSON-ручки нет.
         if (spec.account && spec.account.type === 'account-page') {
           const found = await readPageEmail(spec)
           if (found.login) {
@@ -264,7 +277,7 @@
         if (session.state === 'out') accounts.delete(service)
         return { signedIn, account: signedIn ? about.account : null, plan: signedIn ? about.plan : null, final: signedIn !== true || told }
       }
-      // У пачки cookie (Gemini) быстрый взгляд ходит только за cookie: ни за почтой (страница myaccount), ни за
+      // У пачки cookie (Gemini) быстрый взгляд ходит только за cookie: ни за почтой (страница Google), ни за
       // тарифом. «Вошли» решают имена входа Google — те же, что у `serviceOfCookie`: все из `loginNames` (SID, HSID,
       // APISID). Нет хотя бы одного — не вошли, и помнить об аккаунте уже нечего. Исключение — минута после того, как
       // страница аккаунта отправила на вход (`markSignedOut`): cookie есть, а вход не действует.
@@ -307,8 +320,11 @@
     /**
      * Сама сессия — только по нажатию человека (сверку делает вызывающий, `protocol.js`). Всегда читается заново.
      * У `cookies-all` (Gemini) сюда же собирается финальный пакет: cookies, который прочитал `readSession`, плюс полная
-     * почта аккаунта со страницы `myaccount.google.com` (её читаем ТОЛЬКО по нажатию: окну и странице заказа полная почта
-     * не нужна, у них она под маской). Без почты пакет не примут — отдаём `unavailable`.
+     * почта аккаунта со страницы Google (её читаем ТОЛЬКО по нажатию: окну и странице заказа полная почта не нужна, у
+     * них она под маской). Без почты пакет не примут — отдаём `unavailable`.
+     * ⚠️⚠️ Почту читаем ОДИН раз на нажатие: её маска остаётся в памяти (`keepAbout`), и следом идущий `account` (почта
+     * под маской странице заказа) берёт её оттуда, а не идёт за страницей второй раз — лишние запросы к Google кончались
+     * ответом 429 (18.12.2026).
      */
     async function session(service, opts) {
       const found = await readSession(service)
@@ -327,29 +343,34 @@
         }
         const payload = email ? S.googleExport(email, found.list, { nowSec: now() / 1000, version }) : null
         if (!payload) return { ok: false, code: 'unavailable' }
+        // В памяти — только маска (`keepAbout`), полный адрес остаётся лишь в самом пакете.
+        keepAbout(service, email, null)
         return { ok: true, value: JSON.stringify(payload) }
       }
-      // ⚠️ Сведения о браузере (только Claude) — лишь когда страница о них попросила (`opts.profile`, решает `router.js`); сессию
-      // они не задерживают и не роняют: не прочитались — отдаём одну сессию.
-      if (service === 'claude' && opts && opts.profile === true) {
-        const profile = await clientProfile()
+      // ⚠️ Сведения о браузере (Claude, ChatGPT, Grok, Higgsfield — `services.profileOf`) — лишь когда страница о них попросила
+      // (`opts.profile`, решает `router.js`); сессию они не задерживают и не роняют: не прочитались — отдаём одну сессию.
+      if (opts && opts.profile === true && S.profileOf(service)) {
+        const profile = await clientProfile(service)
         if (profile) return { ok: true, value: found.value, profile }
       }
       return { ok: true, value: found.value }
     }
 
     /**
-     * Сведения о вашем браузере и входе на claude.ai (`services.js`, «Сведения о браузере»): cookie, которые сайт ставит сам, и
-     * подсказки браузера о системе и версии. `null` — ничего не нашли. Не хранится: читается в момент нажатия.
-     * ⚠️ Каждое значение проходит `profileCookieValue` (только знаки, допустимые в cookie); значения не проверенного вида не берём.
+     * Сведения о вашем браузере для сервиса (`services.js`, «Сведения о браузере»): cookie, которые его сайт ставит сам, система, языки
+     * браузера и — только где сайт сам их просит (`hints`, Claude) — подробности о системе и версии. `null` — ничего не нашли. Не хранится:
+     * читается в момент нажатия.
+     * ⚠️ Каждое значение cookie проходит `profileCookieValue` (только знаки, допустимые в cookie); значения не проверенного вида не берём.
      */
-    async function clientProfile() {
+    async function clientProfile(service) {
+      const spec = S.profileOf(service)
+      if (!spec) return null
       const profile = {}
       try {
-        for (const [name, field] of Object.entries(S.CLAUDE_PROFILE_COOKIES)) {
+        for (const [name, field] of Object.entries(spec.cookies)) {
           let cookie = null
           try {
-            cookie = await cookies.get({ url: S.CLAUDE_PROFILE_URL, name })
+            cookie = await cookies.get({ url: spec.url, name })
           } catch {
             cookie = null
           }
@@ -359,7 +380,9 @@
         const data = userAgent.data
         const platform = S.clientPlatform(data && data.platform, userAgent.platform)
         if (platform) profile.platform = platform
-        if (data && typeof data.getHighEntropyValues === 'function') {
+        const languages = S.clientLanguages(userAgent.languages)
+        if (languages) profile.languages = languages
+        if (spec.hints && data && typeof data.getHighEntropyValues === 'function') {
           try {
             Object.assign(profile, S.uaHints(await data.getHighEntropyValues(['architecture', 'bitness', 'model', 'platformVersion', 'uaFullVersion', 'fullVersionList'])))
           } catch {
@@ -375,20 +398,15 @@
     /**
      * Разогреть перед нажатием (курсор подошёл к кнопке передачи): у сервиса со страницей сессии — прочитать её
      * заранее, чтобы связь с сайтом уже стояла и само нажатие ждало меньше. ⚠️ Прочитанное НЕ оставляем: по нажатию
-     * страница читается заново (сессию не храним). У cookie греть нечего — чтение мгновенное; у Gemini (`cookies-all`)
-     * греем страницу `myaccount.google.com`, где лежит почта: по нажатию секунду не ждать её разогрева.
+     * страница читается заново (сессию не храним). У cookie греть нечего — чтение мгновенное.
+     * ⚠️⚠️ У Gemini (`cookies-all`) греть НЕЛЬЗЯ: страница с почтой — почти 900 КБ у Google, и каждый лишний запрос к нему
+     * — повод для ответа 429, из-за которого 18.12.2026 нажатие не читало сессию. Первая сборка грела профиль Google на
+     * каждое наведение (раз в двадцать секунд) и ещё раз читала его по нажатию; теперь почта читается один раз, по нажатию.
      */
     async function warm(service) {
       const spec = S.SERVICES[service]
       if (!spec) return
-      if (spec.session.type === 'page') {
-        await readSession(service)
-        return
-      }
-      if (spec.session.type === 'cookies-all' && spec.account && spec.account.type === 'account-page') {
-        // Не оставляем ответ: хранение строки с полной почтой до нажатия ни к чему, нам нужна только связь с сайтом.
-        await fetchPage(spec.account.url)
-      }
+      if (spec.session.type === 'page') await readSession(service)
     }
 
     /** Вошли или вышли — всё, что помнили про сервис, читаем заново. */

@@ -17,8 +17,14 @@ const SITE = 'https://astrum.shop/*'
 const ACTIVATE = 'https://activate.astrum.shop/*'
 const sources = readdirSync(SRC).filter((f) => f.endsWith('.js'))
 const code = (file) => readFileSync(join(SRC, file), 'utf8')
-/** Код без комментариев: построчных и блочных. */
-const bare = (file) => code(file).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/ .*$/gm, '')
+/**
+ * Код без комментариев: построчных и блочных.
+ * ⚠️⚠️ Блочный комментарий — только с НАЧАЛА строки: открывающая пара «слэш-звёздочка» посреди строки (в строчном комментарии
+ * про доступ `http://*.google.com` или в регулярном выражении) раньше принималась за начало блока и «съедала» код до ближайшего
+ * закрытия блока — целый кусок таблицы сервисов Gemini выпадал из проверки адресов, и лишний сайт в нём прошёл бы
+ * незамеченным (18.12.2026).
+ */
+const bare = (file) => code(file).replace(/^[ \t]*\/\*[\s\S]*?\*\//gm, '').replace(/\/\/ .*$/gm, '')
 const hostOf = (pattern) => new URL(pattern.replace(/\/\*$/, '/')).hostname
 
 for (const target of ['chrome', 'firefox']) {
@@ -138,7 +144,7 @@ test('сессию не сохраняем: хранилищем расшире�
 })
 
 test('адреса в коде — только сайты сервисов, наш, страница проверки личности Claude и открытый код', () => {
-  const allowed = new Set(['astrum.shop', 'claude.ai', 'chatgpt.com', 'auth.openai.com', 'grok.com', 'higgsfield.ai', 'portal.anthropic.com', 'accounts.google.com', 'myaccount.google.com', 'github.com'])
+  const allowed = new Set(['astrum.shop', 'claude.ai', 'chatgpt.com', 'auth.openai.com', 'grok.com', 'higgsfield.ai', 'portal.anthropic.com', 'accounts.google.com', 'gemini.google.com', 'myaccount.google.com', 'github.com'])
   for (const file of sources) {
     const urls = bare(file).match(/https?:\/\/[a-z0-9.-]+/gi) || []
     for (const url of urls) assert.ok(allowed.has(new URL(url).hostname), `${file}: ${url}`)
@@ -252,6 +258,25 @@ test('PRIVACY.md называет все сайты, доступы и серв�
   for (const file of sources) assert.equal(/\bstorage\b/.test(code(file).replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '')), false, `${file}: расширение обратилось к хранилищу`)
   // Открытый код: «Открытый код ›» ведёт в репозиторий — его адрес в protocol.js (тест выше про меню значка и открытый код).
   assert.match(P.REPO_URL, /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/)
+})
+
+// ⚠️⚠️ Страницы Google, которые расширение запрашивает за почтой аккаунта (основная и запасная — `account` у Gemini в таблице
+// сервисов), названы по хосту в политике (оба языка), карточке магазина и README. 18.12.2026 основная страница сменилась
+// с профиля на страницу Gemini; код сменили бы, а тексты остались старыми — тест красный, а магазин такое расхождение снимает.
+test('страницы Google, откуда берётся почта, названы в политике (по-русски и по-английски), карточке магазина и README', () => {
+  const spec = S.SERVICES.gemini.account
+  assert.ok(spec.url && spec.fallbackUrl, 'у Gemini нет основной или запасной страницы с почтой')
+  const hosts = [spec.url, spec.fallbackUrl].map((u) => new URL(u).hostname)
+  const privacy = readFileSync(join(ROOT, 'PRIVACY.md'), 'utf8')
+  const cut = privacy.indexOf('## English version')
+  assert.ok(cut > 0, 'в PRIVACY.md нет английской части')
+  const texts = {
+    'PRIVACY (ru)': privacy.slice(0, cut),
+    'PRIVACY (en)': privacy.slice(cut),
+    'карточка магазина': readFileSync(join(ROOT, 'store', 'listing.md'), 'utf8'),
+    README: readFileSync(join(ROOT, 'README.md'), 'utf8'),
+  }
+  for (const [where, text] of Object.entries(texts)) for (const host of hosts) assert.ok(text.includes(host), `${where}: страница ${host} не названа`)
 })
 
 // ───── Окно для страницы проверки личности Claude: что расширение видит у чужой вкладки ─────
@@ -456,8 +481,49 @@ test('сведения о браузере Claude заявлены одинак�
   assert.match(readme, /details of your browser are passed with the session/)
   // Дата политики — не старше правки.
   assert.match(ru, /Последнее изменение: 18 декабря 2026/)
-  // Новых доступов нет: cookie и claude.ai уже заявлены, версия манифеста — 1.4.1 у обоих.
-  assert.equal(manifestOf('chrome').version, '1.4.1')
+  // Новых доступов нет: cookie и сайты сервисов уже заявлены, версия манифеста — 1.4.2 у обоих.
+  assert.equal(manifestOf('chrome').version, '1.4.2')
+  assert.equal(manifestOf('firefox').version, '1.4.2')
+})
+
+// ⚠️⚠️ С 1.4.2 сведения о браузере бывают и у ChatGPT, Grok и Higgsfield (`services.PROFILE`): номер устройства сервиса (имя cookie — из таблицы),
+// система и языки. Каждое имя cookie и сами сервисы названы в политике (оба языка), карточке и README; Gemini в этом списке не появляется.
+// Краснеет, если таблица чтения прибавила сервис или cookie, а документы — нет (магазин сверяет заявленное с тем, что расширение делает).
+test('сведения о браузере ChatGPT, Grok и Higgsfield заявлены одинаково: политика (оба языка), карточка, README, окно', () => {
+  const privacy = readFileSync(join(ROOT, 'PRIVACY.md'), 'utf8')
+  const cut = privacy.indexOf('## English version')
+  const flat = (text) => text.replace(/\s+/g, ' ')
+  const ru = flat(privacy.slice(0, cut))
+  const en = flat(privacy.slice(cut))
+  const listing = flat(readFileSync(join(ROOT, 'store', 'listing.md'), 'utf8'))
+  const readme = flat(readFileSync(join(ROOT, 'README.md'), 'utf8'))
+  const popup = code('popup.js')
+  for (const service of ['chatgpt', 'grok', 'higgsfield']) {
+    for (const name of Object.keys(S.PROFILE[service].cookies)) {
+      for (const [where, text] of Object.entries({ ru, en, listing, readme })) assert.ok(text.includes(name), `${where}: cookie ${name} (${service}) не названо`)
+    }
+  }
+  assert.match(ru, /сведения о вашем браузере \(для Claude, ChatGPT, Grok и Higgsfield; для Gemini — нет\)/)
+  assert.match(en, /details of your browser \(for Claude, ChatGPT, Grok and Higgsfield; not for Gemini\)/)
+  assert.match(ru, /языки браузера/)
+  assert.match(en, /browser languages/)
+  assert.match(listing, /For Claude, ChatGPT, Grok and Higgsfield, when the store's order page asks for it/)
+  assert.match(readme, /У Claude, ChatGPT, Grok и Higgsfield \(у Gemini — нет\)/)
+  assert.ok(popup.includes('с сессией Claude, ChatGPT, Grok и Higgsfield — ещё сведения о браузере'), 'окно «Как это устроено»: сервисы не названы')
+  // Подробности о системе — только у Claude: у остальных их не читаем, и в таблице они выключены.
+  assert.deepEqual(Object.entries(S.PROFILE).filter(([, spec]) => spec.hints).map(([id]) => id), ['claude'])
+})
+
+test('что расширение читает у ChatGPT, Grok и Higgsfield сверх сессии — по одной cookie устройства на своём сайте, и только в доступах манифеста', () => {
+  assert.deepEqual(S.PROFILE.chatgpt, { url: 'https://chatgpt.com', cookies: { 'oai-did': 'device_id' }, hints: false })
+  assert.deepEqual(S.PROFILE.grok, { url: 'https://grok.com', cookies: { grok_device_id: 'device_id' }, hints: false })
+  assert.deepEqual(S.PROFILE.higgsfield, { url: 'https://higgsfield.ai', cookies: {}, hints: false })
+  for (const browser of ['chrome', 'firefox']) {
+    const hosts = manifestOf(browser).host_permissions
+    for (const spec of Object.values(S.PROFILE)) assert.ok(hosts.includes(`${spec.url}/*`), `${browser}: нет доступа к ${spec.url}`)
+  }
+  // Ни одного нового права: `cookies` и сайты сервисов у расширения уже были.
+  assert.deepEqual(manifestOf('chrome').permissions, ['activeTab', 'cookies', 'scripting'])
 })
 
 // ⚠️ Подсказки браузера, которые расширение запрашивает (`getHighEntropyValues`), названы в политике, карточке и README СЛОВАМИ — каждая, а не «система и
@@ -483,13 +549,13 @@ test('каждая подсказка браузера, которую чита�
   const flat = (text) => text.replace(/\s+/g, ' ')
   const listingRaw = readFileSync(join(ROOT, 'store', 'listing.md'), 'utf8')
   // Карточка называет это в трёх местах — проверяем КАЖДОЕ, а не «где-нибудь в файле»: описание (англ.), виды данных (рус.), «Что нового» (рус.).
-  const newsFrom = listingRaw.indexOf('### Что нового в 1.4.1')
+  const newsFrom = listingRaw.indexOf('### Что нового в 1.4.2')
   const newsRest = newsFrom === -1 ? '' : listingRaw.slice(newsFrom + 3)
   const newsEnd = newsRest.search(/\n### /)
   const listingParts = {
     'описание (англ.)': { text: flat(listingRaw.split('\n').find((line) => line.startsWith('The extension is a companion')) || ''), lang: 'en' },
     'виды данных (рус.)': { text: flat(listingRaw.split('\n').find((line) => line.startsWith('- **Authentication information**')) || ''), lang: 'ru' },
-    '«Что нового в 1.4.1» (рус.)': { text: flat(newsEnd === -1 ? newsRest : newsRest.slice(0, newsEnd)), lang: 'ru' },
+    '«Что нового в 1.4.2» (рус.)': { text: flat(newsEnd === -1 ? newsRest : newsRest.slice(0, newsEnd)), lang: 'ru' },
   }
   for (const [where, part] of Object.entries(listingParts)) assert.ok(part.text, `карточка: не нашёлся раздел «${where}»`)
   const readme = flat(readFileSync(join(ROOT, 'README.md'), 'utf8'))
@@ -515,3 +581,22 @@ test('что расширение читает у Claude сверх сессии
   // Ни одного нового права и ни одного нового сайта: `cookies` и `claude.ai` у расширения уже были.
   assert.deepEqual(manifestOf('chrome').permissions, ['activeTab', 'cookies', 'scripting'])
 })
+
+// ⚠️ Поля вкладки «Privacy practices» кабинета магазина — не длиннее 1 000 знаков: длиннее кабинет не принимает (счётчик под полем; при подаче
+// 1.4.2 обоснование cookies в 1 214 знаков в него не влезло). Тексты полей — блоки раздела 2 карточки. Краснеет, если новый пункт снова
+// раздувает поле сверх лимита.
+test('поля «Privacy practices» в карточке — не длиннее 1 000 знаков, как требует кабинет магазина', () => {
+  const listing = readFileSync(join(ROOT, 'store', 'listing.md'), 'utf8')
+  const from = listing.indexOf('## 2. Конфиденциальность')
+  const to = listing.indexOf('## 3. ', from)
+  assert.ok(from !== -1 && to !== -1, 'в карточке не нашёлся раздел 2')
+  const fields = [...listing.slice(from, to).matchAll(/### ([^\n]+)\n+```text\n([\s\S]*?)\n```/g)].map((m) => [m[1], m[2]])
+  assert.deepEqual(
+    fields.map(([name]) => name.split(' ')[0]),
+    ['Единственное', 'Обоснование', 'Обоснование', 'Обоснование', 'Обоснование'],
+    'поля раздела 2: назначение и четыре обоснования'
+  )
+  // Кабинет считает знаки так же, как `String.length` (кириллица и кавычки-ёлочки — по одному).
+  for (const [name, text] of fields) assert.ok(text.length <= 1000, `${name}: ${text.length} знаков, кабинет примет не больше 1 000`)
+})
+
