@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
-import { EXT_ID, SITE } from './_harness.mjs'
+import { ACTIVATE_SITE, ATTEMPT_PATH, EXT_ID, ORDER_PATH, SITE } from './_harness.mjs'
 
 const require = createRequire(import.meta.url)
 const { createRouter, ACCOUNT_AFTER_MS } = require('../src/router.js')
@@ -11,7 +11,7 @@ const POPUP = `chrome-extension://${EXT_ID}/popup.html`
 const ourTab = (over = {}) => ({ id: EXT_ID, tab: { id: 7 }, frameId: 0, url: `${SITE}/order/4bb3d68b`, ...over })
 const ourPopup = { id: EXT_ID, url: POPUP }
 
-function make({ origins = [SITE], clock = { t: 1_000_000 }, signedOut = false } = {}) {
+function make({ origins = [SITE], clock = { t: 1_000_000 }, signedOut = false, confirm } = {}) {
   const asked = []
   const reader = {
     account: async (service) => {
@@ -34,7 +34,7 @@ function make({ origins = [SITE], clock = { t: 1_000_000 }, signedOut = false } 
       return { value: 'SECRET-' + service } // что бы чтение ни вернуло, наружу это не выходит
     },
   }
-  return { router: createRouter({ reader, selfId: EXT_ID, origins, popupUrl: POPUP, now: () => clock.t }), asked, clock }
+  return { router: createRouter({ reader, selfId: EXT_ID, origins, popupUrl: POPUP, now: () => clock.t, confirm }), asked, clock }
 }
 
 test('своему скрипту на странице заказа фон отдаёт сессию', async () => {
@@ -230,4 +230,67 @@ test('сведения о браузере: даже если чтение са�
   })
   assert.deepEqual(await leaky.handle({ type: 'session', service: 'claude', profile: true }, ourPopup), { ok: true, value: 'S' })
   assert.deepEqual(await leaky.handle({ type: 'session', service: 'claude' }, ourTab()), { ok: true, value: 'S' })
+})
+
+// ───── Подтверждение входа Google ─────
+//
+// Окно проверки Google открывает фон по просьбе скрипта страницы заказа. Просьбу принимает только страница ЗАКАЗА (или
+// попытки активации на своём поддомене) — не любая страница сайта и не окно расширения: у них заказа нет.
+const orderTab = (over = {}) => ({ id: EXT_ID, tab: { id: 7 }, frameId: 0, url: `${SITE}${ORDER_PATH}`, ...over })
+const TASK = { id: 'AUTH-1', url: 'https://accounts.google.com/embedded/setup/v2/safarivc?x=1', back: 'com.google.sso.c:/authCallback', until: 9 }
+
+function withConfirm(opts = {}) {
+  const started = []
+  const pinged = []
+  const confirm = {
+    start: async (tabId, task) => (started.push([tabId, task]), { ok: true }),
+    alive: (tabId) => (pinged.push(tabId), tabId === 7),
+  }
+  return { ...make({ confirm, origins: [SITE, ACTIVATE_SITE], ...opts }), started, pinged }
+}
+
+test('окно подтверждения входа: просьбу страницы заказа фон передаёт окну подтверждения — вкладка и задание как есть', async () => {
+  const { router, started } = withConfirm()
+  assert.deepEqual(await router.handle({ type: 'confirm', task: TASK }, orderTab()), { ok: true })
+  assert.deepEqual(started, [[7, TASK]])
+  // Страница попытки активации по ключу на поддомене — такой же заказ.
+  assert.deepEqual(await router.handle({ type: 'confirm', task: TASK }, orderTab({ url: ACTIVATE_SITE + ATTEMPT_PATH })), { ok: true })
+  assert.equal(started.length, 2)
+})
+
+test('окно подтверждения входа: не со страницы заказа, не от окна расширения, не от чужого — окно не открывается', async () => {
+  const { router, started } = withConfirm()
+  // Страница сайта, но не заказ: главная, чекаут, страница заказа без номера, чужой поддомен, путь попытки на витрине.
+  for (const url of [`${SITE}/`, `${SITE}/checkout`, `${SITE}/order/continue`, `${SITE}/a/4bb3d68b-0000-4000-8000-000000000000`, `${ACTIVATE_SITE}/`]) {
+    assert.deepEqual(await router.handle({ type: 'confirm', task: TASK }, orderTab({ url })), { ok: false, code: 'unavailable' }, url)
+  }
+  // Своё окно: заказа у него нет — и когда оно открыто вкладкой (у такого отправителя есть вкладка, но он всё равно окно).
+  assert.deepEqual(await router.handle({ type: 'confirm', task: TASK }, ourPopup), { ok: false, code: 'unavailable' })
+  assert.deepEqual(await router.handle({ type: 'confirm', task: TASK }, { id: EXT_ID, url: POPUP, tab: { id: 3 }, frameId: 0 }), { ok: false, code: 'unavailable' })
+  // Без вкладки (сообщение не из вкладки) страницей не считается: фон не отвечает вовсе.
+  assert.equal(await router.handle({ type: 'confirm', task: TASK }, orderTab({ tab: undefined })), undefined)
+  // Чужие: фон им не отвечает вовсе.
+  for (const sender of [orderTab({ url: 'https://evil.example/order/4bb3d68b-0000-4000-8000-000000000000' }), orderTab({ id: 'another-extension' }), orderTab({ frameId: 2 }), undefined]) {
+    assert.equal(await router.handle({ type: 'confirm', task: TASK }, sender), undefined)
+  }
+  assert.deepEqual(started, [])
+})
+
+test('окно подтверждения входа: без окна подтверждения (сборка «только Скопировать», запасной вариант) просьба получает отказ', async () => {
+  const { router } = make()
+  assert.deepEqual(await router.handle({ type: 'confirm', task: TASK }, orderTab()), { ok: false, code: 'unavailable' })
+  assert.deepEqual(await router.handle({ type: 'confirm-ping' }, orderTab()), { alive: false })
+  // Сборка «только Скопировать» странице не отвечает вовсе.
+  const copyOnly = withConfirm({ origins: [] })
+  assert.equal(await copyOnly.router.handle({ type: 'confirm', task: TASK }, orderTab()), undefined)
+  assert.deepEqual(copyOnly.started, [])
+})
+
+test('окно подтверждения входа: «окно живо?» — только страница, и только про свою вкладку', async () => {
+  const { router, pinged } = withConfirm()
+  assert.deepEqual(await router.handle({ type: 'confirm-ping' }, orderTab()), { alive: true })
+  assert.deepEqual(await router.handle({ type: 'confirm-ping' }, orderTab({ tab: { id: 8 } })), { alive: false })
+  assert.deepEqual(await router.handle({ type: 'confirm-ping' }, ourPopup), { alive: false })
+  assert.equal(await router.handle({ type: 'confirm-ping' }, orderTab({ id: 'another-extension' })), undefined)
+  assert.deepEqual(pinged, [7, 8])
 })

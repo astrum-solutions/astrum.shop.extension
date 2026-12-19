@@ -66,6 +66,10 @@ export function fakeEvent() {
   const listeners = []
   return {
     addListener: (fn) => listeners.push(fn),
+    removeListener: (fn) => {
+      const at = listeners.indexOf(fn)
+      if (at >= 0) listeners.splice(at, 1)
+    },
     listeners,
     fire: (...args) => listeners.map((fn) => fn(...args)),
   }
@@ -93,6 +97,10 @@ export function mountContent({ background, origin = SITE, path = ORDER_PATH, clo
   /** Сессии, которые скрипт положил в страницу событием документа: `{ service, value }`. */
   const delivered = []
   const sent = []
+  /** Возвраты Google, которые скрипт положил в страницу событием документа: `{ service, task, callback }`. */
+  const confirmed = []
+  /** Подставные часы интервалов скрипта страницы: `tick()` запускает все живые интервалы разом. */
+  const intervals = []
   const listeners = { window: {}, document: {} }
   const on = (bag) => (type, fn) => (bag[type] = [...(bag[type] || []), fn])
   const off = (bag) => (type, fn) => (bag[type] = (bag[type] || []).filter((x) => x !== fn))
@@ -109,6 +117,7 @@ export function mountContent({ background, origin = SITE, path = ORDER_PATH, clo
     removeEventListener: off(listeners.document),
     dispatchEvent: (event) => {
       if (event.type === 'astrum-session') delivered.push(JSON.parse(event.detail))
+      if (event.type === 'astrum-confirm') confirmed.push(JSON.parse(event.detail))
       emit(listeners.document, event.type, event)
       return true
     },
@@ -143,7 +152,18 @@ export function mountContent({ background, origin = SITE, path = ORDER_PATH, clo
         this.detail = init ? init.detail : null
       }
     }
-    const world = { window, document, chrome: { runtime: makeRuntime() }, URL, console, CustomEvent }
+    const world = {
+      window,
+      document,
+      chrome: { runtime: makeRuntime() },
+      URL,
+      console,
+      CustomEvent,
+      setInterval: (fn, ms) => intervals.push({ fn, ms, live: true }),
+      clearInterval: (id) => {
+        if (intervals[id - 1]) intervals[id - 1].live = false
+      },
+    }
     // Свои часы (тест двигает время сам) — скрипту страницы от `Date` нужно только `now`.
     if (clock) world.Date = { now: () => clock.t }
     world.globalThis = world
@@ -153,8 +173,15 @@ export function mountContent({ background, origin = SITE, path = ORDER_PATH, clo
   return {
     posted,
     delivered,
+    confirmed,
     sent,
     listeners,
+    /** Живые интервалы скрипта страницы (опрос «окно живо?»): сколько их и запустить все разом. */
+    intervals: () => intervals.filter((i) => i.live),
+    tick: async () => {
+      for (const i of intervals.filter((x) => x.live)) await i.fn()
+      await settle()
+    },
     marker: () => attrs['data-astrum-ext'],
     /**
      * Подключить скрипт ещё раз. По умолчанию — в ту же область имён (манифест и подключение после установки);
@@ -194,6 +221,27 @@ export function mountContent({ background, origin = SITE, path = ORDER_PATH, clo
             onButton && selector === '[data-astrum-handoff]' ? { getAttribute: () => service } : null,
         },
       }),
+    /**
+     * Нажатие на кнопку подтверждения входа Google: её атрибуты — `attrs` (по умолчанию задание целиком и верное),
+     * `onButton: false` — нажатие мимо неё.
+     */
+    clickConfirm: ({ trusted = true, service = 'gemini', onButton = true, attrs = {} } = {}) => {
+      const all = {
+        'data-astrum-confirm': service,
+        'data-astrum-confirm-id': 'AUTH-1',
+        'data-astrum-confirm-url': 'https://accounts.google.com/embedded/setup/v2/safarivc?ltmpl=mail&as=abc',
+        'data-astrum-confirm-back': 'com.google.sso.client-1:/authCallback?login=code',
+        'data-astrum-confirm-until': String(Date.now() + 120000),
+        ...attrs,
+      }
+      emit(listeners.document, 'click', {
+        isTrusted: trusted,
+        target: {
+          closest: (selector) =>
+            onButton && selector === '[data-astrum-confirm]' ? { getAttribute: (name) => (name in all ? all[name] : null) } : null,
+        },
+      })
+    },
     /** Курсор подошёл к элементу: `onButton` — внутри обёртки кнопки передачи сервиса `service`. */
     hover: ({ service = 'claude', onButton = true } = {}) =>
       emit(listeners.document, 'pointerover', {

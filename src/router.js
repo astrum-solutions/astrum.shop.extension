@@ -16,17 +16,27 @@
 
   /**
    * `reader` — `createReader(...)`; `selfId` — id расширения; `origins` — адреса нашего сайта (у сборки «только
-   * Скопировать» — пусто: странице она не отвечает); `popupUrl` — адрес своего окна.
+   * Скопировать» — пусто: странице она не отвечает); `popupUrl` — адрес своего окна; `confirm` — окно подтверждения
+   * входа Google (`confirm.js`; нет его — просьбы об окне получают отказ).
    */
   /** Сколько после переданной сессии странице можно спросить почту её аккаунта. */
   const ACCOUNT_AFTER_MS = 30 * 1000
 
   function createRouter(deps) {
-    const { reader, selfId, origins, popupUrl } = deps
+    const { reader, selfId, origins, popupUrl, confirm } = deps
     const now = deps.now || Date.now
     /** вкладка → { service, at }: какой странице и чью сессию фон только что отдал. */
     const released = new Map()
     const tabOf = (sender) => (sender && sender.tab && typeof sender.tab.id === 'number' ? sender.tab.id : null)
+    /** Страница заказа по адресу отправителя — тем же правилом, что у скрипта страницы (`protocol.orderIdOf`). */
+    const onOrderPage = (sender) => {
+      try {
+        const url = new URL(sender.url)
+        return P.orderIdOf(url.pathname, url.hostname) !== null
+      } catch {
+        return false
+      }
+    }
 
     /** Ответ отправителю или `undefined` — «не отвечать». */
     async function handle(message, sender) {
@@ -87,6 +97,20 @@
           if (!last || last.service !== service || now() - last.at > ACCOUNT_AFTER_MS) return { account: null }
         }
         return { account: await reader.account(service) }
+      }
+
+      // Окно подтверждения входа Google: просит скрипт страницы заказа по настоящему нажатию (проверяет он), а фон ещё раз —
+      // что отправитель страница заказа и что задание целое (`confirm.start` разбирает его правилами `protocol.confirmTaskOf`).
+      // Своему окну такого окна не открываем: у него нет заказа.
+      if (message.type === 'confirm') {
+        if (who !== 'page' || !confirm || tabOf(sender) === null || !onOrderPage(sender)) return { ok: false, code: 'unavailable' }
+        return confirm.start(tabOf(sender), message.task)
+      }
+      // «Окно ещё живо?» — раз в двадцать секунд, пока человек проходит проверку: ответ нужен странице, а вопрос не даёт
+      // служебному потоку браузера уснуть и забыть окно.
+      if (message.type === 'confirm-ping') {
+        if (who !== 'page' || !confirm || tabOf(sender) === null) return { alive: false }
+        return { alive: confirm.alive(tabOf(sender)) }
       }
 
       return undefined

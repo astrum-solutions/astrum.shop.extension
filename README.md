@@ -62,6 +62,14 @@
 
 По пунктам — в [PRIVACY.md](PRIVACY.md).
 
+### Подтверждение входа Google (Gemini)
+
+Если при включении Gemini сервис просит подтвердить вход в ваш аккаунт Google, страница заказа показывает кнопку «Открыть окно
+Google». По вашему нажатию расширение открывает отдельное окно с проверкой Google, ловит адрес приложения Google, на который
+вас вернули после проверки (он начинается с `com.google.sso.`), закрывает окно и передаёт этот адрес странице заказа — одной,
+той, на которой вы нажали. Пароль, коды и страницы Google оно не читает и ничего в окне не вводит; пока окно закрыто, ответов
+страниц Google оно не получает вовсе (подробно — [PRIVACY.md](PRIVACY.md), п. 2.6).
+
 ## Доступы
 
 | Доступ | Зачем |
@@ -69,6 +77,7 @@
 | `activeTab` | узнать адрес вкладки, на которой вы нажали значок, и показать окно для страницы проверки личности Claude. Браузер выдаёт этот доступ только по вашему нажатию и только на эту вкладку; содержимое страниц расширение не читает и не меняет |
 | `cookies` | узнать, вошли ли вы в сервис, и прочитать сессию Claude, Grok, Higgsfield и Gemini (для Gemini — набор ваших cookie входа в Google); а также cookie со сведениями о браузере: у Claude — семь cookie claude.ai, у ChatGPT — `oai-did`, у Grok — `grok_device_id` |
 | сайты `claude.ai`, `chatgpt.com`, `grok.com`, `higgsfield.ai` и `google.com` | узнать почту и тариф аккаунта, прочитать сессию ChatGPT и собрать сессию Gemini (с `google.com` — только cookie входа в Google, страницу Gemini `gemini.google.com` и, как запасную, страницу вашего профиля `myaccount.google.com` — за выбранной почтой). Доступ к `google.com` запрошен и по `http://`, и по `https://`: часть cookie входа в Google (`SID`, `HSID`, `APISID`) не помечена как защищённая, а браузер отдаёт такие cookie расширению только при доступе по `http://`. Сами запросы расширение отправляет только по `https://`. |
+| `webRequest` | заметить в окне проверки входа Google ответ-перенаправление на адрес приложения; только наблюдение, запросы не блокируются и не меняются, предупреждения при установке у права нет |
 | сайты `astrum.shop`, `activate.astrum.shop` и `scripting` | связать расширение со страницей вашего заказа или активации ключа, в том числе во вкладке, открытой до установки |
 
 ## Проверьте сами
@@ -97,6 +106,7 @@
 | `node pack.mjs chrome --zip` | архив для Chrome Web Store; сначала прогоняются тесты, красные архив не дадут |
 | `node pack.mjs firefox --zip` | архив для каталога Firefox |
 | `node pack.mjs chrome --copy-only --zip` | версия без передачи в заказ и без окна для страницы проверки: только «Скопировать» в буфер обмена |
+| `node pack.mjs chrome --diag` | сборка для проверки подтверждения входа Google: к правам магазинной прибавляет `webNavigation` и пишет в консоль служебного потока, каким путём пришёл возврат; в магазин не идёт, архив из неё не собирается |
 | `node pack.mjs chrome --dev` | сборка для разработки: работает и с локальным сайтом на `localhost:3000` (поддомен активации — `activate.localhost:3000`) |
 
 Нужен только Node.js 20 или новее. Номер версии — поле `version` в обоих `manifest.*.json`.
@@ -110,6 +120,8 @@
 | `src/reader.js` | читает сессию, почту и тариф аккаунта у сервиса; ничего не хранит |
 | `src/router.js` | разбирает сообщения фону: кто спрашивает и что ему ответить |
 | `src/background.js` | фон: подключает всё это к браузеру |
+| `src/confirm.js` | окно подтверждения входа Google: открывает окно по проверенному заданию страницы и ловит возврат |
+| `src/watch.js` | скрипт окна проверки Google: сообщает фону адреса приложения, на которые страница собирается перейти |
 | `src/content.js` | скрипт на страницах astrum.shop и activate.astrum.shop: мост между страницей заказа и фоном |
 | `src/popup.*` | окно расширения |
 | `tests/` | тесты на встроенном `node:test`, без зависимостей |
@@ -139,6 +151,7 @@ subscription they paid for on that account.
   on the store's website. The extension only looks at the tab's address (the `activeTab` permission); it does not read
   or change the page.
 - For Claude, ChatGPT, Grok and Higgsfield (not for Gemini), and only if the order page asks for it, details of your browser are passed with the session: the operating system (Windows or macOS), the browser languages and the device number the service itself gives the browser (for ChatGPT — the `oai-did` cookie, for Grok — `grok_device_id`). For Claude also claude.ai cookies that identify the device and the session, a routing hint, and what the browser reports: the operating system and its version, the processor architecture and bitness, the device model, the full browser version and the list of its brand names with versions. They are never given to the extension window or the clipboard.
+- For Gemini, if the service asks you to confirm your Google sign-in, the order page shows a button; on your click the extension opens a separate Google verification window, picks up the app address Google sends you back to, closes the window and hands that address to the one order page you clicked on. It types nothing in that window and reads no page contents (the `webRequest` permission is observation only).
 - The extension **stores nothing** and sends nothing to any other site. It has no server of its own.
 - It works only on `claude.ai`, `chatgpt.com`, `grok.com`, `higgsfield.ai`, `google.com`, `astrum.shop` and `activate.astrum.shop` — the one
   exception is the address of the tab you clicked on. Access to `google.com` is requested for both `http://` and `https://` addresses: some of Google's sign-in cookies (`SID`, `HSID`, `APISID`) are not marked Secure, and the browser hands such cookies to an extension only when it holds an `http://` permission for that host. The extension itself sends requests only over `https://`.

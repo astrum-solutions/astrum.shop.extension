@@ -3,6 +3,8 @@
 // Что он делает и чего не делает:
 //  • отвечает ТОЛЬКО своему скрипту на странице нашего сайта и своему окну (`router.js`);
 //  • сессию не хранит и в сеть не отправляет — запросы идут лишь на сайты сервисов из таблицы;
+//  • по нажатию на странице заказа открывает окно подтверждения входа Google и ловит, куда Google вернул человека
+//    (`confirm.js`): смотрит только адреса окна, пароль и содержимое страниц не читает;
 //  • после установки возвращает человека на вкладку заказа и подключает к ней скрипт без перезагрузки (после
 //    обновления — только подключает: старый скрипт на открытой странице связь с фоном теряет);
 //  • вошёл или вышел из сервиса — сообщает открытым страницам заказа, чтобы кнопка сменилась сама.
@@ -10,7 +12,7 @@
 // В Chrome это service worker (соседние файлы — через `importScripts`), в Firefox — фоновая страница, где их
 // подключает манифест.
 /* global importScripts */
-if (typeof importScripts === 'function') importScripts('protocol.js', 'services.js', 'reader.js', 'router.js')
+if (typeof importScripts === 'function') importScripts('protocol.js', 'services.js', 'reader.js', 'confirm.js', 'router.js')
 ;(function (root) {
   'use strict'
 
@@ -38,7 +40,21 @@ if (typeof importScripts === 'function') importScripts('protocol.js', 'services.
       languages: typeof navigator !== 'undefined' && Array.isArray(navigator.languages) ? [...navigator.languages] : [],
     },
   })
-  const router = root.AstrumRouter.createRouter({ reader, selfId: api.runtime.id, origins: ORIGINS, popupUrl: POPUP_URL })
+  // Окно подтверждения входа Google: результат уходит вкладке, которая его просила (`content.js` кладёт его в страницу).
+  const confirm = root.AstrumConfirm.createConfirm({
+    api,
+    notify: (tabId, message) => {
+      try {
+        const sent = api.tabs.sendMessage(tabId, message)
+        if (sent && typeof sent.catch === 'function') sent.catch(() => undefined)
+      } catch {
+        /* вкладку закрыли — говорить некому */
+      }
+    },
+    // Журнал для разбора возврата: только схема, хост и путь (без запроса — в нём одноразовый код входа).
+    log: (kind, shape) => console.info('[astrum] подтверждение входа:', kind, shape),
+  })
+  const router = root.AstrumRouter.createRouter({ reader, selfId: api.runtime.id, origins: ORIGINS, popupUrl: POPUP_URL, confirm })
 
   api.runtime.onMessage.addListener((message, sender, sendResponse) => {
     router.handle(message, sender).then(

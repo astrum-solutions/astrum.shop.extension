@@ -434,3 +434,139 @@ test('сведения о браузере страница просит явн�
   assert.equal(P.heard({ wants: 'claude', stage: 'need', profile: true, order: { id: ORDER_ID } }, '/'), P.NO_ORDER)
   assert.equal(P.NO_ORDER.profile, false)
 })
+
+// ───── Подтверждение входа Google ─────
+//
+// Страница заказа сама называет задание окна (адрес проверки, адрес возврата, срок), поэтому расширение проверяет его жёстко:
+// окно открывается только на странице проверки входа Google, возврат принимается только на адрес приложения Google из
+// задания. Иначе любой скрипт на нашей странице открыл бы человеку чужую проверку и получил бы одноразовый код входа.
+const NOW = 1_000_000
+const GOOGLE_URL = 'https://accounts.google.com/embedded/setup/v2/safarivc?ltmpl=mail&as=' + 'x'.repeat(2300)
+const APP_BACK = 'com.google.sso.532713016892-ev29m8tv9gejefcvvv1o3coj5bhkc1ar:/authCallback'
+const rawTask = (over = {}) => ({ id: 'AUTH-1', url: GOOGLE_URL, back: APP_BACK + '?login=code', until: NOW + 120_000, ...over })
+
+test('задание окна: страница проверки входа Google и адрес приложения Google — и ничего другого', () => {
+  assert.deepEqual(P.confirmTaskOf(rawTask(), NOW), { id: 'AUTH-1', url: GOOGLE_URL, back: APP_BACK, until: NOW + 120_000 })
+  // Адрес возврата — база без запроса: запрос в задании не нужен и в сравнение не идёт.
+  assert.equal(P.confirmTaskOf(rawTask({ back: APP_BACK }), NOW).back, APP_BACK)
+  for (const bad of [
+    { url: 'https://evil.example/embedded/setup/v2/safarivc' },
+    { url: 'https://accounts.google.com.evil.example/embedded/setup/v2/safarivc' },
+    { url: 'https://evil-accounts.google.com/embedded/setup/v2/safarivc' },
+    { url: 'https://accounts.google.com' + AT + 'evil.example/embedded/setup/v2/safarivc' },
+    { url: 'https://user:pass' + AT + 'accounts.google.com/embedded/setup/v2/safarivc' },
+    { url: 'https://accounts.google.com:8443/embedded/setup/v2/safarivc' },
+    { url: 'http://accounts.google.com/embedded/setup/v2/safarivc' },
+    { url: 'https://myaccount.google.com/embedded/setup/v2/safarivc' },
+    { url: 'https://accounts.google.com/signin/v2/identifier' },
+    { url: 'https://accounts.google.com/embedded/setupX/v2' },
+    { url: 'https://accounts.google.com/embedded/setup/v2/safarivc x' },
+    { url: 'https://accounts.google.com/embedded/setup/\\@evil.example/' },
+    { url: 'https://accounts.google.com/embedded/setup/' + 'a'.repeat(9000) },
+    { url: 'javascript:alert(1)' },
+    { url: '' },
+    { url: null },
+    { back: 'com.evil.app:/authCallback' },
+    { back: 'com.google.sso.:/authCallback' },
+    { back: 'com.google.sso.client:/other' },
+    { back: 'com.google.sso.client:/authCallbackX' },
+    { back: 'https://accounts.google.com/authCallback' },
+    { back: '' },
+    { back: undefined },
+    { id: '' },
+    { id: 'a b' },
+    { id: 'x'.repeat(200) },
+  ]) {
+    assert.equal(P.confirmTaskOf(rawTask(bad), NOW), null, JSON.stringify(bad).slice(0, 80))
+  }
+  assert.equal(P.confirmTaskOf(null, NOW), null)
+  assert.equal(P.confirmTaskOf('task', NOW), null)
+})
+
+test('срок окна: не короче полминуты, не длиннее пятнадцати минут, без срока — десять', () => {
+  assert.equal(P.confirmTaskOf(rawTask({ until: 1 }), NOW).until, NOW + 30_000)
+  assert.equal(P.confirmTaskOf(rawTask({ until: NOW + 9e12 }), NOW).until, NOW + 15 * 60_000)
+  assert.equal(P.confirmTaskOf(rawTask({ until: undefined }), NOW).until, NOW + 10 * 60_000)
+  assert.equal(P.confirmTaskOf(rawTask({ until: 'вчера' }), NOW).until, NOW + 10 * 60_000)
+  assert.equal(P.confirmTaskOf(rawTask({ until: NOW + 90_000 }), NOW).until, NOW + 90_000)
+})
+
+test('возврат: только адрес приложения из задания — база и дальше лишь запрос или фрагмент', () => {
+  const task = P.confirmTaskOf(rawTask(), NOW)
+  const secret = APP_BACK + '?login=code&code=4%2F0AbCd'
+  assert.equal(P.callbackOf(secret, task), secret)
+  assert.equal(P.callbackOf(APP_BACK, task), APP_BACK)
+  assert.equal(P.callbackOf(APP_BACK + '#code=1', task), APP_BACK + '#code=1')
+  for (const bad of [
+    APP_BACK + 'X?code=1', // другая страница приложения
+    APP_BACK + '/more',
+    APP_BACK.replace('532713016892', '1') + '?code=1', // другое приложение
+    'com.google.sso.other:/authCallback?code=1',
+    'https://accounts.google.com/CheckCookie?code=1',
+    'https://evil.example/?u=' + APP_BACK,
+    ' ' + secret,
+    secret + ' x',
+    secret + '\n',
+    secret + '\\evil',
+    secret + 'a'.repeat(9000),
+    '',
+    null,
+    42,
+  ]) {
+    assert.equal(P.callbackOf(bad, task), null, String(bad).slice(0, 60))
+  }
+  assert.equal(P.callbackOf(secret, null), null)
+  assert.equal(P.callbackOf(secret, { back: null }), null)
+})
+
+const confirmClick = (attrs = {}, trusted = true) => {
+  const all = {
+    'data-astrum-confirm': 'gemini',
+    'data-astrum-confirm-id': 'AUTH-1',
+    'data-astrum-confirm-url': GOOGLE_URL,
+    'data-astrum-confirm-back': APP_BACK + '?login=code',
+    'data-astrum-confirm-until': String(NOW + 120_000),
+    ...attrs,
+  }
+  return {
+    isTrusted: trusted,
+    target: { closest: (selector) => (selector === '[data-astrum-confirm]' ? { getAttribute: (name) => (name in all ? all[name] : null) } : null) },
+  }
+}
+
+test('кнопку подтверждения слышит только настоящее нажатие человека, а задание берётся из её атрибутов и проверяется', () => {
+  assert.deepEqual(P.confirmTarget(confirmClick(), NOW), { service: 'gemini', task: P.confirmTaskOf(rawTask(), NOW) })
+  // Нажатие, созданное скриптом страницы, — не нажатие человека.
+  assert.equal(P.confirmTarget(confirmClick({}, false), NOW), null)
+  assert.equal(P.confirmTarget({ target: confirmClick().target }, NOW), null)
+  // Мимо кнопки и не тот сервис: подтверждение входа бывает только у Gemini.
+  assert.equal(P.confirmTarget({ isTrusted: true, target: { closest: () => null } }, NOW), null)
+  assert.equal(P.confirmTarget(confirmClick({ 'data-astrum-confirm': 'claude' }), NOW), null)
+  assert.equal(P.confirmTarget(confirmClick({ 'data-astrum-confirm': 'gmail' }), NOW), null)
+  // Задание не прошло проверку — кнопка ничего не открывает.
+  assert.equal(P.confirmTarget(confirmClick({ 'data-astrum-confirm-url': 'https://evil.example/embedded/setup/' }), NOW), null)
+  assert.equal(P.confirmTarget(confirmClick({ 'data-astrum-confirm-back': 'com.evil:/authCallback' }), NOW), null)
+  assert.equal(P.confirmTarget(confirmClick({ 'data-astrum-confirm-id': null }), NOW), null)
+  assert.equal(P.confirmTarget(null, NOW), null)
+})
+
+test('подтверждение входа — этап заказа «confirm»: окно показывает его отдельным видом, а открыть окно можно только в нём', () => {
+  assert.ok(P.STAGES.includes('confirm'))
+  assert.equal(P.stageOrNull('confirm'), 'confirm')
+  assert.equal(P.mayConfirm('gemini', 'gemini', 'confirm'), true)
+  // Не его этап, не его сервис, не сервис с подтверждением — окна нет.
+  assert.equal(P.mayConfirm('gemini', 'gemini', 'need'), false)
+  assert.equal(P.mayConfirm('gemini', 'gemini', 'running'), false)
+  assert.equal(P.mayConfirm('gemini', 'claude', 'confirm'), false)
+  assert.equal(P.mayConfirm('claude', 'claude', 'confirm'), false)
+  assert.equal(P.mayConfirm('gemini', null, 'confirm'), false)
+  // И наоборот: передача сессии на этом этапе не идёт.
+  assert.equal(P.mayHandoff('gemini', 'gemini', 'confirm'), false)
+  // Вид пропуска не зависит от входа в сервис.
+  for (const signedIn of [true, false, null]) assert.equal(P.passState('confirm', signedIn, false), 'confirm')
+  assert.equal(P.passState('confirm', null, true), 'confirm')
+  // Страница рассказала о заказе на этом этапе — расширение его слышит.
+  const heard = P.heard({ wants: 'gemini', stage: 'confirm', order: { id: ORDER_ID, title: 'Gemini Pro' } }, ORDER_PATH, 'astrum.shop')
+  assert.equal(heard.stage, 'confirm')
+  assert.equal(heard.wants, 'gemini')
+})

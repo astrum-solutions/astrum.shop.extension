@@ -26,7 +26,7 @@ function mountBackground(tabs) {
   }
   const world = { chrome, URL, console, setTimeout, clearTimeout, fetch: async () => ({ ok: false }) }
   world.globalThis = world
-  load(world, ['protocol.js', 'services.js', 'reader.js', 'router.js', 'background.js'])
+  load(world, ['protocol.js', 'services.js', 'reader.js', 'confirm.js', 'router.js', 'background.js'])
   return { log, install: (reason = 'install') => onInstalled.fire({ reason }) }
 }
 

@@ -14,6 +14,11 @@
 // отдельным событием документа (`SESSION_EVENT`): сообщение окна слышат все его слушатели, а секрету это ни к чему.
 // ⚠️ До нажатия странице — только «вошли / не вошли». Почта аккаунта (под маской) уходит ей лишь вслед за сессией
 // (`router.js` сверяет, что сессию этой вкладке только что отдали).
+// ⚠️⚠️ Подтверждение входа Google: окно проверки открывается ТОЛЬКО по настоящему нажатию (`confirmTarget`, `isTrusted`) на
+// кнопку подтверждения и только пока заказ на странице в этапе «ждёт подтверждения» (`mayConfirm`); задание проверяет
+// `protocol.confirmTaskOf` (страница проверки Google, адрес возврата — приложение Google). Адрес возврата — одноразовый
+// код входа: странице он уходит событием документа (`CONFIRM_EVENT`), а не сообщением окна, и только тому заданию, которое
+// эта страница сама открыла.
 ;(function (root) {
   'use strict'
 
@@ -70,6 +75,7 @@
 
   /** Этот экземпляр умер: снимаем слушателей. Никто его не сменил (расширение удалили) — говорим странице. */
   function retire() {
+    stopConfirming()
     window.removeEventListener('message', onPageMessage)
     document.removeEventListener('click', onClick, true)
     document.removeEventListener('pointerover', onHover, true)
@@ -139,6 +145,85 @@
     return { ok: true }
   }
 
+  // ───── Подтверждение входа Google ─────
+
+  /** Как часто спрашиваем фон «окно живо?» (и этим не даём служебному потоку уснуть): он засыпает через полминуты тишины. */
+  const CONFIRM_PING_MS = 20 * 1000
+  /** Окно, которое эта страница сейчас ждёт: `{ service, task, ping }`. */
+  let confirming = null
+
+  /** Заказ на этой странице ждёт подтверждения входа этого сервиса — прямо сейчас. */
+  function waitsConfirm(service) {
+    const now = current()
+    return P.mayConfirm(service, now.wants, now.stage)
+  }
+
+  function stopConfirming() {
+    if (confirming && confirming.ping) clearInterval(confirming.ping)
+    confirming = null
+  }
+
+  /** Возврат Google — странице: событием документа со своим именем, как сессия (в нём одноразовый код входа). */
+  function deliverConfirm(service, task, callback) {
+    document.dispatchEvent(new CustomEvent(P.CONFIRM_EVENT, { detail: JSON.stringify({ service, task, callback }) }))
+  }
+
+  /** Окно не вышло или закрыто без возврата: странице — сообщением с причиной (секрета в нём нет). */
+  function failConfirm(service, code) {
+    stopConfirming()
+    post({ type: 'confirm-fail', service, code })
+  }
+
+  /** Открыть окно проверки по заданию с кнопки. Ответ — окну расширения не нужен (кнопка только на странице). */
+  async function confirmStart(service, task) {
+    if (confirming && confirming.task.id === task.id) {
+      // Нажали ту же кнопку ещё раз: окно уже открыто — фон просто поднимет его.
+      void ask({ type: 'confirm', task })
+      return
+    }
+    stopConfirming()
+    confirming = { service, task, ping: null }
+    // Сразу — «открываю»: страница знает, что нажатие услышано.
+    post({ type: 'confirming', service })
+    const answer = await ask({ type: 'confirm', task })
+    if (!confirming || confirming.task.id !== task.id) return
+    if (!answer || !answer.ok) {
+      failConfirm(service, (answer && answer.code) || 'unavailable')
+      return
+    }
+    // Пока окно открыто, раз в двадцать секунд спрашиваем, жив ли поток с окном: потерялся — честно говорим странице.
+    confirming.ping = setInterval(async () => {
+      if (!confirming || confirming.task.id !== task.id) return
+      if (!alive()) {
+        failConfirm(service, 'unavailable')
+        return
+      }
+      const pong = await ask({ type: 'confirm-ping' })
+      if (!confirming || confirming.task.id !== task.id) return
+      if (!pong || pong.alive !== true) failConfirm(service, 'lost')
+    }, CONFIRM_PING_MS)
+  }
+
+  /** Фон сообщает итог окна: `{ type: 'confirm-result', task, ok, callback | code }`. */
+  function onConfirmResult(message) {
+    const wait = confirming
+    if (!wait || message.task !== wait.task.id) return
+    const service = wait.service
+    stopConfirming()
+    // Страница за это время ушла со своего заказа или этап сменился — класть возврат уже некуда.
+    if (!waitsConfirm(service)) return
+    if (message.ok === true) {
+      const callback = P.callbackOf(message.callback, wait.task)
+      if (callback) {
+        deliverConfirm(service, wait.task.id, callback)
+        return
+      }
+      post({ type: 'confirm-fail', service, code: 'bad_return' })
+      return
+    }
+    post({ type: 'confirm-fail', service, code: typeof message.code === 'string' ? message.code.slice(0, 24) : 'unavailable' })
+  }
+
   /** Как часто будим фон по наведению на кнопку передачи. */
   const WARM_GAP_MS = 20 * 1000
   let warmedAt = 0
@@ -167,6 +252,8 @@
       return
     }
     told = P.heard(data, window.location.pathname, window.location.hostname)
+    // Этап сменился с «ждёт подтверждения» на другой — окно, которое ждали, больше не нужно: слушать его итог незачем.
+    if (confirming && !waitsConfirm(confirming.service)) stopConfirming()
     mark() // страницу могли перерисовать с нуля — отметка на месте
     // Сразу — «я здесь»: чтобы понять, что расширение стоит, странице не нужно ждать сеть. Следом — вошли ли в сервис.
     // `heard` — принят ли рассказ о заказе: «нет» значит, что эту страницу расширение заказом не считает (версии
@@ -176,6 +263,15 @@
   }
 
   function onClick(event) {
+    const asked = P.confirmTarget(event, Date.now())
+    if (asked && waitsConfirm(asked.service)) {
+      if (!alive()) {
+        retire()
+        return
+      }
+      void confirmStart(asked.service, asked.task)
+      return
+    }
     const service = P.handoffTarget(event)
     if (!service || !waitsFor(service)) return
     if (!alive()) {
@@ -199,6 +295,11 @@
     }
     if (message.type === 'changed') {
       void sendState()
+      return undefined
+    }
+    // Итог окна подтверждения входа — от фона (`confirm.js`).
+    if (message.type === 'confirm-result') {
+      onConfirmResult(message)
       return undefined
     }
     // «Передать сессию» в окне расширения: нажатие было там.

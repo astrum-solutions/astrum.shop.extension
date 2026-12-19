@@ -595,3 +595,163 @@ for (const [service, carried] of [['chatgpt', true], ['grok', true], ['higgsfiel
     assert.deepEqual(plain(asked), [{ type: 'session', service, profile: carried }])
   })
 }
+
+// ───── Подтверждение входа Google ─────
+//
+// Gemini иногда просит подтвердить вход в аккаунт Google: страница заказа на этапе `confirm` показывает кнопку, а скрипт
+// страницы по НАСТОЯЩЕМУ нажатию просит фон открыть окно проверки, потом кладёт возврат Google в страницу — событием
+// документа, как сессию (в адресе возврата одноразовый код входа).
+const APP_BACK = 'com.google.sso.client-1:/authCallback'
+const RETURN_URL = APP_BACK + '?login=code&code=4%2F0A-SECRET'
+const confirmBackground = (answers = {}) => (message) => {
+  if (message.type === 'confirm') return answers.confirm ?? { ok: true }
+  if (message.type === 'confirm-ping') return answers.ping ?? { alive: true }
+  if (message.type === 'status') return { services: { gemini: { signedIn: true, account: 'alex•••@example.com' } } }
+  return null
+}
+const waitingGemini = (page, stage = 'confirm') => page.hello({ wants: 'gemini', stage, order: { no: '4BB3D68B', title: 'Gemini Pro', plan: 'Pro' } })
+
+test('подтверждение входа: настоящее нажатие на кнопку — фон получает проверенное задание, странице «открываю»', async () => {
+  const page = mountContent({ background: confirmBackground() })
+  waitingGemini(page)
+  page.clickConfirm()
+  await settle()
+  const asked = page.sent.filter((m) => m.type === 'confirm')
+  assert.equal(asked.length, 1)
+  const task = plain(asked[0].task)
+  assert.equal(task.id, 'AUTH-1')
+  assert.equal(task.url, 'https://accounts.google.com/embedded/setup/v2/safarivc?ltmpl=mail&as=abc')
+  assert.equal(task.back, APP_BACK, 'адрес возврата — база без запроса')
+  assert.equal(ofType(page, 'confirming').length, 1)
+  assert.deepEqual(plain(ofType(page, 'confirming')[0].data), { astrum: 'astrum-ext', type: 'confirming', service: 'gemini' })
+})
+
+test('подтверждение входа: нажатие скриптом страницы, мимо кнопки, не на том этапе или с чужим заданием окна не открывает', async () => {
+  const page = mountContent({ background: confirmBackground() })
+  waitingGemini(page)
+  page.clickConfirm({ trusted: false })
+  page.clickConfirm({ onButton: false })
+  page.clickConfirm({ service: 'claude' })
+  page.clickConfirm({ attrs: { 'data-astrum-confirm-url': 'https://evil.example/embedded/setup/v2/safarivc' } })
+  page.clickConfirm({ attrs: { 'data-astrum-confirm-back': 'com.evil.app:/authCallback' } })
+  await settle()
+  assert.deepEqual(page.sent.filter((m) => m.type === 'confirm'), [])
+  // Заказ ждёт не подтверждения, а сессию — кнопка подтверждения ничего не значит.
+  for (const stage of ['need', 'have', 'running']) {
+    const other = mountContent({ background: confirmBackground() })
+    waitingGemini(other, stage)
+    other.clickConfirm()
+    await settle()
+    assert.deepEqual(other.sent.filter((m) => m.type === 'confirm'), [], stage)
+  }
+  // Заказ другого сервиса — тоже нет.
+  const claude = mountContent({ background: confirmBackground() })
+  claude.hello({ wants: 'claude', stage: 'confirm', order: { no: '4BB3D68B', title: 'Claude Max 5x' } })
+  claude.clickConfirm({ service: 'claude' })
+  await settle()
+  assert.deepEqual(claude.sent.filter((m) => m.type === 'confirm'), [])
+  // Не страница заказа (главная): о заказе скрипт не слушает вовсе.
+  const home = mountContent({ background: confirmBackground(), path: '/' })
+  waitingGemini(home)
+  home.clickConfirm()
+  await settle()
+  assert.deepEqual(home.sent.filter((m) => m.type === 'confirm'), [])
+})
+
+test('подтверждение входа: возврат Google кладётся в страницу событием документа, а не сообщением окна', async () => {
+  const page = mountContent({ background: confirmBackground() })
+  waitingGemini(page)
+  page.clickConfirm()
+  await settle()
+  await page.fromExtension({ type: 'confirm-result', task: 'AUTH-1', ok: true, callback: RETURN_URL })
+  await settle()
+  assert.deepEqual(plain(page.confirmed), [{ service: 'gemini', task: 'AUTH-1', callback: RETURN_URL }])
+  // В сообщения окна — которые слышит любой скрипт страницы — одноразовый код не попадает.
+  assert.equal(JSON.stringify(page.posted).includes('SECRET'), false)
+  // Опрос «окно живо?» после результата остановлен.
+  assert.equal(page.intervals().length, 0)
+})
+
+test('подтверждение входа: чужой итог — не от расширения, не про это задание, с чужим адресом, после смены этапа — странице не уходит', async () => {
+  const page = mountContent({ background: confirmBackground() })
+  waitingGemini(page)
+  page.clickConfirm()
+  await settle()
+  // Не от расширения.
+  await page.fromExtension({ type: 'confirm-result', task: 'AUTH-1', ok: true, callback: RETURN_URL }, { id: 'another-extension' })
+  // Про другое задание.
+  await page.fromExtension({ type: 'confirm-result', task: 'AUTH-OTHER', ok: true, callback: RETURN_URL })
+  assert.deepEqual(page.confirmed, [])
+  // Адрес не из задания (чужое приложение или хвост другой страницы): страница получает отказ, но не адрес.
+  await page.fromExtension({ type: 'confirm-result', task: 'AUTH-1', ok: true, callback: 'com.google.sso.other:/authCallback?code=1' })
+  await settle()
+  assert.deepEqual(page.confirmed, [])
+  assert.equal(JSON.stringify(plain(ofType(page, 'confirm-fail').map((p) => p.data))), JSON.stringify([{ astrum: 'astrum-ext', type: 'confirm-fail', service: 'gemini', code: 'bad_return' }]))
+  // Этап сменился, пока окно было открыто: класть возврат уже некуда.
+  const later = mountContent({ background: confirmBackground() })
+  waitingGemini(later)
+  later.clickConfirm()
+  await settle()
+  waitingGemini(later, 'running')
+  await later.fromExtension({ type: 'confirm-result', task: 'AUTH-1', ok: true, callback: RETURN_URL })
+  assert.deepEqual(later.confirmed, [])
+  // Страница ушла со своего заказа (сайт сменил страницу без перезагрузки).
+  const away = mountContent({ background: confirmBackground() })
+  waitingGemini(away)
+  away.clickConfirm()
+  await settle()
+  away.go('/')
+  await away.fromExtension({ type: 'confirm-result', task: 'AUTH-1', ok: true, callback: RETURN_URL })
+  assert.deepEqual(away.confirmed, [])
+})
+
+test('подтверждение входа: окно закрыли или не открыли — странице «confirm-fail» с причиной, секрета в ней нет', async () => {
+  const closed = mountContent({ background: confirmBackground() })
+  waitingGemini(closed)
+  closed.clickConfirm()
+  await settle()
+  await closed.fromExtension({ type: 'confirm-result', task: 'AUTH-1', ok: false, code: 'closed' })
+  assert.deepEqual(plain(ofType(closed, 'confirm-fail').map((p) => p.data.code)), ['closed'])
+  assert.deepEqual(closed.confirmed, [])
+  // Фон окно не открыл — причина его.
+  const refused = mountContent({ background: confirmBackground({ confirm: { ok: false, code: 'unavailable' } }) })
+  waitingGemini(refused)
+  refused.clickConfirm()
+  await settle()
+  assert.deepEqual(plain(ofType(refused, 'confirm-fail').map((p) => p.data.code)), ['unavailable'])
+  // Фон не ответил совсем (его нет) — тоже «unavailable», а не вечное «открываю».
+  const silent = mountContent({ background: () => null })
+  waitingGemini(silent)
+  silent.clickConfirm()
+  await settle()
+  assert.deepEqual(plain(ofType(silent, 'confirm-fail').map((p) => p.data.code)), ['unavailable'])
+})
+
+test('подтверждение входа: пока окно открыто, раз в двадцать секунд спрашиваем «окно живо?»; потерялось — странице «lost»', async () => {
+  let alive = true
+  const page = mountContent({ background: (m) => (m.type === 'confirm-ping' ? { alive } : confirmBackground()(m)) })
+  waitingGemini(page)
+  page.clickConfirm()
+  await settle()
+  assert.equal(page.intervals().length, 1)
+  assert.equal(page.intervals()[0].ms, 20_000)
+  await page.tick()
+  assert.equal(page.sent.filter((m) => m.type === 'confirm-ping').length, 1)
+  assert.deepEqual(ofType(page, 'confirm-fail'), [])
+  alive = false
+  await page.tick()
+  assert.deepEqual(plain(ofType(page, 'confirm-fail').map((p) => p.data.code)), ['lost'])
+  assert.equal(page.intervals().length, 0)
+})
+
+test('подтверждение входа: то же нажатие дважды не плодит окон — фон поднимает прежнее', async () => {
+  const page = mountContent({ background: confirmBackground() })
+  waitingGemini(page)
+  page.clickConfirm()
+  await settle()
+  page.clickConfirm()
+  await settle()
+  assert.equal(page.sent.filter((m) => m.type === 'confirm').length, 2, 'фону уходят оба: он решает, что поднять')
+  assert.equal(page.intervals().length, 1, 'опрос один')
+  assert.equal(ofType(page, 'confirming').length, 1)
+})

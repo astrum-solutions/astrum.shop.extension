@@ -150,7 +150,9 @@
           ? `<span class="chip"><i class="dot ok"></i>готова</span>`
           : state === 'off'
             ? `<span class="chip"><i class="dot no"></i>не вошли</span>`
-            : `<span class="chip"><span class="tick">${CHECK(11)}</span>в заказе</span>`
+            : state === 'confirm'
+              ? `<span class="chip"><i class="dot ok"></i>ждём вас</span>`
+              : `<span class="chip"><span class="tick">${CHECK(11)}</span>в заказе</span>`
     // Чей аккаунт открыт в этом браузере. У «готова» и «в заказе» строка ОДНА и та же: передали сессию — меняются
     // чип и кнопка, а подпись стоит на месте. ⚠️ «В заказе» про аккаунт заказа не говорит: окно знает только, под
     // кем человек вошёл сейчас, — и «сессия уже в заказе» под чипом «в заказе» было бы тем же фактом дважды.
@@ -184,10 +186,10 @@
           ? `<div class="white ghost-btn" aria-hidden="true">${sk(132, 10)}</div>`
           : state === 'off'
             ? `<button type="button" class="white" data-act="login" data-service="${service}">Войти в ${esc(name)} ${OUT(15, 2.2)}</button>`
-            : state === 'have'
+            : state === 'have' || state === 'confirm'
               ? `<button type="button" class="white" data-act="open">Открыть заказ</button>`
               : `<button type="button" class="white${busy ? ' busy' : ''}" data-act="handoff"${busy ? ' aria-busy="true"' : ''}>Передать сессию</button>`
-      stub = `<div class="r1"><span class="mlab">В заказ</span>${num}</div><div class="ttl">${title}</div>${button}`
+      stub = `<div class="r1"><span class="mlab">${state === 'confirm' ? 'Подтвердить вход' : 'В заказ'}</span>${num}</div><div class="ttl">${title}</div>${button}`
     }
     return `<div class="tk${dim ? ' dim' : ''}" style="width:${w}px;height:${h}px">${shape}<div class="cv" style="height:${ny}px"><span class="ghost">${mark(service, 176, '#fff')}</span><div class="top">${LOGO}<span data-slot="chip">${chip}</span></div><div class="who"><div class="nm">${mark(service, 26, dim ? 'rgba(255,255,255,.62)' : '#fff')}${esc(name)}<span data-slot="plan">${planChip(plan)}</span></div><div class="ln" data-slot="line">${line}</div></div></div><div class="stub" data-slot="stub">${stub}</div></div>`
   }
@@ -200,8 +202,10 @@
         ? `<span class="warn">Не получилось прочитать сессию — попробуйте ещё раз</span>`
         : state === 'ready'
           ? `Уйдёт только в этот заказ · ${HOW_LINK}`
-          : state === 'have'
-            ? `Осталось нажать «Включить${order.plan ? ' ' + esc(order.plan) : ''}» на странице заказа`
+          : state === 'confirm'
+            ? 'Осталось подтвердить вход в Google на странице заказа'
+            : state === 'have'
+              ? `Осталось нажать «Включить${order.plan ? ' ' + esc(order.plan) : ''}» на странице заказа`
             : state === 'wait'
               ? '&nbsp;'
               : HOW_LINK
@@ -274,7 +278,7 @@
 
   // ───── Как это устроено ─────
   const HOW = [
-    ['<path d="M9 11V6a2 2 0 1 1 4 0v5"/><path d="M13 10.5a2 2 0 1 1 4 0V12"/><path d="M17 11.5a2 2 0 1 1 4 0V16a6 6 0 0 1-6 6h-2a6 6 0 0 1-5.2-3L5 15.5a2 2 0 0 1 3.4-2L9 14"/>', 'Только по вашему нажатию', 'Пока вы не нажали «Передать сессию» или «Скопировать», сессия никуда не уходит: расширение только смотрит, вошли ли вы.'],
+    ['<path d="M9 11V6a2 2 0 1 1 4 0v5"/><path d="M13 10.5a2 2 0 1 1 4 0V12"/><path d="M17 11.5a2 2 0 1 1 4 0V16a6 6 0 0 1-6 6h-2a6 6 0 0 1-5.2-3L5 15.5a2 2 0 0 1 3.4-2L9 14"/>', 'Только по вашему нажатию', 'Пока вы не нажали «Передать сессию» или «Скопировать», сессия никуда не уходит: расширение только смотрит, вошли ли вы. Окно проверки Google для Gemini тоже открывается только по вашему нажатию: расширение лишь ловит адрес, на который Google вернул вас, и отдаёт его странице заказа; пароль и страницы Google не читает, ничего не вводит и не хранит.'],
     ['<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="m10 17 5-5-5-5"/><path d="M15 12H3"/>', 'Сессия — это уже выполненный вход', 'Пароль мы не узнаём. Для Gemini это сессия вашего аккаунта Google.'],
     [SHIELD, 'Уходит только в ваш заказ', 'Расширение ничего не хранит и больше никуда не отправляет. По сессии мы только включим подписку — потом её данные удалятся.'],
     ['<path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/>', 'Видит сессию, почту, тариф и адрес вкладки', 'Сессию, почту и тариф — на сайтах этих сервисов; с сессией Claude, ChatGPT, Grok и Higgsfield — ещё сведения о браузере (устройство, система, языки; у Claude — и версия системы, архитектура, версия браузера), если их просит страница заказа. Адрес вкладки — только чтобы узнать страницу проверки Claude; он не сохраняется. Историю и пароли — нет.'],

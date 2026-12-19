@@ -36,6 +36,23 @@
    */
   const MARKER_ATTR = 'data-astrum-ext'
 
+  /**
+   * Кнопка «Открыть окно Google» на странице заказа: `data-astrum-confirm="gemini"`, а само задание (что открыть и куда
+   * Google вернёт человека) — в соседних атрибутах `…-id`, `…-url`, `…-back`, `…-until`. По настоящему нажатию на неё
+   * скрипт расширения открывает окно проверки Google и ловит возврат (`confirm.js`).
+   */
+  const CONFIRM_ATTR = 'data-astrum-confirm'
+
+  /**
+   * Событие документа, которым скрипт расширения кладёт в страницу возврат Google (`detail` — строка JSON `{ service, task,
+   * callback }`). ⚠️ Тоже не `window.postMessage`: в адресе возврата — одноразовый код входа, а сообщение окна слышит каждый,
+   * кто слушает `message`.
+   */
+  const CONFIRM_EVENT = 'astrum-confirm'
+
+  /** Сервисы, у которых бывает «подтвердите вход» в окне Google. */
+  const CONFIRM_SERVICES = ['gemini']
+
   const SERVICE_IDS = ['claude', 'chatgpt', 'grok', 'higgsfield', 'gemini']
 
   /**
@@ -49,8 +66,8 @@
     return flag === true && PROFILE_SERVICES.includes(service)
   }
 
-  /** Этап заказа, как его называет страница: ждёт сессию · сессия уже в форме · активация идёт. */
-  const STAGES = ['need', 'have', 'running']
+  /** Этап заказа, как его называет страница: ждёт сессию · сессия уже в форме · активация идёт · ждёт подтверждения входа. */
+  const STAGES = ['need', 'have', 'running', 'confirm']
 
   function serviceOrNull(value) {
     return typeof value === 'string' && SERVICE_IDS.includes(value) ? value : null
@@ -113,6 +130,112 @@
    */
   function mayHandoff(service, wants, stage) {
     return serviceOrNull(service) !== null && service === wants && stage === 'need'
+  }
+
+  // ───── Подтверждение входа Google ─────
+  //
+  // Сервис включения иногда просит подтвердить вход в аккаунт Google: страница заказа получает от сервера задание —
+  // адрес проверки Google и адрес, на который Google вернёт человека, — и показывает кнопку. По НАСТОЯЩЕМУ нажатию на неё
+  // расширение открывает окно проверки, ловит возврат и кладёт его в страницу. Пароль, коды и страницы Google расширение
+  // не читает: ему нужен только адрес, на который Google вернул человека.
+  //
+  // ⚠️⚠️ Страница называет задание САМА, поэтому расширение проверяет его жёстко (`confirmTaskOf`): окно открывается
+  // только на странице проверки входа Google (`accounts.google.com/embedded/setup/…`), а возврат принимается только на
+  // адрес приложения самого Google (`com.google.sso.<клиент>:/authCallback`) и только тот, что назван в задании. Иначе
+  // любой скрипт на странице открыл бы человеку чужую проверку и получил бы одноразовый код входа его аккаунта.
+
+  /** Адрес проверки: страница встроенной проверки Google. */
+  const CONFIRM_HOST = 'accounts.google.com'
+  const CONFIRM_PATH = '/embedded/setup/'
+  /** Адрес возврата — приложение Google (`com.google.sso.<клиент>:/authCallback`); у него своя схема, и браузер его не открывает. */
+  const CONFIRM_BACK = /^com\.google\.sso\.[A-Za-z0-9._-]{1,200}:\/authCallback$/
+  const CONFIRM_ID = /^[A-Za-z0-9._:-]{1,128}$/
+  /** Сколько окно можно держать открытым: не меньше полминуты и не больше пятнадцати минут; без срока — десять. */
+  const CONFIRM_MIN_MS = 30 * 1000
+  const CONFIRM_MAX_MS = 15 * 60 * 1000
+  const CONFIRM_DEFAULT_MS = 10 * 60 * 1000
+  /** Адрес, в котором есть пробелы, управляющие знаки или обратный слеш, — не наш: разбор у браузера и других разборщиков расходится. */
+  const BAD_URL_CHARS = /[\\\x00-\x20\x7f-\x9f]/
+
+  /** Сервис просит подтвердить вход прямо сейчас: назван кнопкой, это тот, что ждёт заказ, и заказ именно в этом этапе. */
+  function mayConfirm(service, wants, stage) {
+    return CONFIRM_SERVICES.includes(service) && service === wants && stage === 'confirm'
+  }
+
+  /** База адреса возврата — без запроса и фрагмента; не адрес приложения Google — `null`. */
+  function confirmBackOf(value) {
+    if (typeof value !== 'string') return null
+    const base = value.trim().split(/[?#]/)[0]
+    return CONFIRM_BACK.test(base) ? base : null
+  }
+
+  /**
+   * Задание окна — как его понимает расширение: `{ id, url, back, until }` или `null`.
+   * `raw` — `{ id, url, back, until }` со слов страницы: `back` — адрес возврата Google (можно с запросом, берём базу),
+   * `until` — до какого момента ждать возврат (миллисекунды эпохи; не названо — десять минут). `nowMs` — «сейчас».
+   */
+  function confirmTaskOf(raw, nowMs) {
+    if (!raw || typeof raw !== 'object') return null
+    const id = typeof raw.id === 'string' ? raw.id.trim() : ''
+    if (!CONFIRM_ID.test(id)) return null
+    const url = typeof raw.url === 'string' ? raw.url.trim() : ''
+    if (!url || url.length > URL_MAX || BAD_URL_CHARS.test(url)) return null
+    let parsed
+    try {
+      parsed = new URL(url)
+    } catch {
+      return null
+    }
+    const ok =
+      parsed.protocol === 'https:' &&
+      parsed.hostname === CONFIRM_HOST &&
+      parsed.port === '' &&
+      parsed.username === '' &&
+      parsed.password === '' &&
+      parsed.pathname.startsWith(CONFIRM_PATH)
+    if (!ok) return null
+    const back = confirmBackOf(raw.back)
+    if (!back) return null
+    const base = Number.isFinite(nowMs) ? nowMs : Date.now()
+    const given = Number(raw.until)
+    const wanted = Number.isFinite(given) && given > 0 ? given : base + CONFIRM_DEFAULT_MS
+    const until = Math.min(Math.max(wanted, base + CONFIRM_MIN_MS), base + CONFIRM_MAX_MS)
+    return { id, url: parsed.href, back, until }
+  }
+
+  /**
+   * Адрес возврата Google, если `candidate` — он: начинается с базы из задания, дальше — только запрос или фрагмент.
+   * ⚠️ Не «похожий»: `com.google.sso.чужой:/authCallback` и `…/authCallbackX` — другой адрес, их странице не отдаём.
+   */
+  function callbackOf(candidate, task) {
+    if (typeof candidate !== 'string' || !task || typeof task.back !== 'string') return null
+    if (candidate.length > URL_MAX || BAD_URL_CHARS.test(candidate)) return null
+    if (!candidate.startsWith(task.back)) return null
+    const rest = candidate.slice(task.back.length)
+    return rest === '' || rest[0] === '?' || rest[0] === '#' ? candidate : null
+  }
+
+  /**
+   * Что нажал человек: `{ service, task }` — или `null`. Только настоящее нажатие (`isTrusted`, как у передачи сессии) на
+   * кнопку подтверждения; задание берём из её атрибутов и проверяем (`confirmTaskOf`). Нет задания — кнопка ничего не открывает.
+   */
+  function confirmTarget(event, nowMs) {
+    if (!event || event.isTrusted !== true) return null
+    const target = event.target
+    const el = target && typeof target.closest === 'function' ? target.closest('[' + CONFIRM_ATTR + ']') : null
+    if (!el) return null
+    const service = serviceOrNull(el.getAttribute(CONFIRM_ATTR))
+    if (!service || !CONFIRM_SERVICES.includes(service)) return null
+    const task = confirmTaskOf(
+      {
+        id: el.getAttribute(CONFIRM_ATTR + '-id'),
+        url: el.getAttribute(CONFIRM_ATTR + '-url'),
+        back: el.getAttribute(CONFIRM_ATTR + '-back'),
+        until: el.getAttribute(CONFIRM_ATTR + '-until'),
+      },
+      nowMs
+    )
+    return task ? { service, task } : null
   }
 
   const UUID = '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'
@@ -207,10 +330,11 @@
 
   /**
    * Вид пропуска: `ready` — готова к передаче · `off` — не вошли · `have` — сессия в заказе, осталось нажать
-   * «Включить» · `running` — активация идёт · `wait` — ещё читаем, вошёл ли человек (`reading`): ни «готова», ни «не
+   * «Включить» · `running` — активация идёт · `confirm` — нужно подтвердить вход в Google (кнопка на странице заказа) · `wait` — ещё читаем, вошёл ли человек (`reading`): ни «готова», ни «не
    * вошли» сказать нельзя, окно рисует заготовку. «Не знаем» после полного ответа — как «не вошли»: кнопка ведёт войти.
    */
   function passState(stage, signedIn, reading) {
+    if (stage === 'confirm') return 'confirm'
     if (stage === 'running') return 'running'
     if (stage === 'have') return 'have'
     if (signedIn == null && reading) return 'wait'
@@ -333,6 +457,14 @@
     STAGES,
     serviceOrNull,
     stageOrNull,
+    CONFIRM_ATTR,
+    CONFIRM_EVENT,
+    CONFIRM_SERVICES,
+    mayConfirm,
+    confirmBackOf,
+    confirmTaskOf,
+    callbackOf,
+    confirmTarget,
     originsOf,
     senderKind,
     mayServe,

@@ -100,13 +100,13 @@ Argon») — описание называло шесть сайтов спис�
 ### Единственное назначение (Single purpose)
 
 ```text
-The extension is a companion for customers of the astrum.shop store, which activates AI subscriptions (Claude, ChatGPT, Grok, Higgsfield, Gemini) on the customer's own account. Only on the user's click it: 1) passes the sign-in session of the user's own account into their own order on astrum.shop (or the key activation page on activate.astrum.shop), used only to activate the paid subscription; for Gemini, the user's Google sign-in cookies; 2) on Claude's identity-verification page (portal.anthropic.com/verify) offers the store's service of completing that verification. For Claude, ChatGPT, Grok and Higgsfield, when the store's order page asks for it, it also passes the operating system, the browser languages and the device number the service gives the browser; for Claude also the system and its version, architecture and bitness, device model, full browser version and brand names. Nothing is stored. Source: https://github.com/astrum-solutions/astrum.shop.extension
+The extension is a companion for customers of the astrum.shop store, which activates AI subscriptions (Claude, ChatGPT, Grok, Higgsfield, Gemini) on their own accounts. Only on the user's click it: 1) passes the user's own sign-in session into their own order on astrum.shop (or activate.astrum.shop), only to activate the subscription (Gemini: Google sign-in cookies); 2) on Claude's identity-verification page (portal.anthropic.com/verify) offers the store's verification service; 3) for Gemini, when Google asks to confirm the sign-in, opens Google's verification window and returns its redirect address. For Claude, ChatGPT, Grok and Higgsfield, when the store's order page asks for it, it also passes the operating system, browser languages and the device number the service gives the browser; for Claude also the system and its version, architecture and bitness, device model, full browser version and brand names. Nothing is stored. Source: github.com/astrum-solutions/astrum.shop.extension
 ```
 
 ### Обоснование доступа `activeTab`
 
 ```text
-Used only when the user clicks the extension's toolbar icon. The popup reads the address (tab.url) of the tab it was opened on — and nothing else about that tab: not the title, not the page contents, and no other tabs — to find out whether it is Claude's identity-verification page (https://portal.anthropic.com/verify). If it is, the popup offers the store's service of completing that verification and a button that opens the page for ordering that service on the store's website in a new tab; for any other page the address is ignored. The address is not stored and is not sent anywhere. activeTab is used instead of a host permission for portal.anthropic.com, so the extension has no standing access to that site. activeTab is never used to inject scripts: the only chrome.scripting call is the one described below, and it targets the store's own tabs (astrum.shop, activate.astrum.shop) only.
+Used only when the user clicks the extension's toolbar icon. The popup reads the address (tab.url) of the tab it was opened on — and nothing else about that tab: not the title, not the page contents, and no other tabs — to find out whether it is Claude's identity-verification page (https://portal.anthropic.com/verify). If it is, the popup offers the store's service of completing that verification and a button that opens the page for ordering that service on the store's website in a new tab; for any other page the address is ignored. The address is not stored and is not sent anywhere. activeTab is used instead of a host permission for portal.anthropic.com, so the extension has no standing access to that site. activeTab is never used to inject scripts; the scripting calls are only those described below.
 ```
 
 ### Обоснование доступа `cookies`
@@ -118,13 +118,19 @@ Used only when the user clicks the extension's toolbar icon. The popup reads the
 ### Обоснование доступа `scripting`
 
 ```text
-Used only in runtime.onInstalled (install and update) to inject the extension's own bundled content script (protocol.js, content.js) into the store's own tabs (astrum.shop, activate.astrum.shop) that are already open, so that the order page the user came from starts working without a reload. No remote code is executed and no other sites are scripted.
+1) In runtime.onInstalled (install and update): injects the bundled content script (protocol.js, content.js) into the store's own tabs (astrum.shop, activate.astrum.shop) that are already open, so the order page works without a reload. 2) Only while a Google sign-in confirmation window, opened by the user's click, is open (at most fifteen minutes): registerContentScripts attaches the bundled watch.js to google.com pages, unregisterContentScripts removes it. watch.js reports only the non-http(s) app-scheme addresses the page is about to navigate to and reads nothing else. No remote code is executed.
+```
+
+### Обоснование доступа `webRequest`
+
+```text
+Used only while a Google sign-in confirmation window is open: it is opened by the user's click on a button of the store's order page (Gemini activation) and lives at most fifteen minutes. The listeners are observation-only (no webRequestBlocking; nothing is blocked or changed): onBeforeRedirect and onHeadersReceived on https://*.google.com/* look for ONE thing — the redirect to Google's app address (com.google.sso.<client>:/authCallback…) that ends the verification. Only the redirect address of requests in that window's own tab is looked at; everything else is ignored at once, nothing is stored or sent, and the address goes only to the order page that opened the window. The extension has no webNavigation, tabs or history permission.
 ```
 
 ### Обоснование доступа к сайтам (Host permissions)
 
 ```text
-claude.ai, chatgpt.com, grok.com, higgsfield.ai and google.com are the five services whose subscriptions the store activates (Gemini lives on google.com). The extension asks them for the user's own account e-mail and plan, shown in the popup (the e-mail masked) so the user sees whose session they pass, and for ChatGPT reads the session from its session endpoint on click. On google.com it reads only the user's Google sign-in cookies and the Gemini page gemini.google.com for the selected e-mail (fallback: myaccount.google.com); Gmail, Drive and other Google services are not read. astrum.shop and activate.astrum.shop are the store's own sites: the content script runs only there, on an order page or a key activation page, and puts the session into the order form on the user's click. *.google.com is requested for http:// and https://: sign-in cookies without the Secure flag (SID, HSID, APISID) reach an extension only with an http:// permission. Requests go only over https://.
+claude.ai, chatgpt.com, grok.com, higgsfield.ai and google.com (Gemini) are the services the store activates. The extension asks them for the user's own account e-mail and plan (shown masked in the popup) and, for ChatGPT, reads the session from its session endpoint on click. On google.com it reads only the user's Google sign-in cookies and the Gemini page gemini.google.com for the selected e-mail (fallback: myaccount.google.com), and, on the user's click, opens Google's sign-in verification window and watches its redirects (webRequest); Gmail, Drive and other Google services are not read. astrum.shop and activate.astrum.shop are the store's own sites: the content script runs only there, on an order or key activation page, and puts the session into the order form on the user's click. *.google.com is requested for http:// and https://: sign-in cookies without the Secure flag (SID, HSID, APISID) reach an extension only with an http:// permission. Requests go only over https://.
 ```
 
 ### Удалённый код (Remote code)
@@ -138,7 +144,8 @@ claude.ai, chatgpt.com, grok.com, higgsfield.ai and google.com are the five serv
 - **Personally identifiable information** — адрес почты аккаунта (показывается в окне под маской);
 - **Authentication information** — сессия сервиса (уходит в заказ по нажатию) и, по просьбе страницы заказа, сведения о браузере: у Claude, ChatGPT, Grok и Higgsfield — система и языки браузера, номер устройства сервиса (у ChatGPT — cookie oai-did, у Grok — grok_device_id); у Claude ещё cookie claude.ai с идентификаторами устройства и сеанса, система и её версия, архитектура и разрядность процессора, модель устройства, полная версия браузера и список его названий с версиями (уходят вместе с сессией, не хранятся);
 - **Web history** — адрес вкладки, на которой нажали значок (читается в момент нажатия, чтобы узнать страницу проверки
-  личности Claude; не сохраняется и не передаётся). Правила магазина относят к данным о посещениях и адреса, с
+  личности Claude; не сохраняется и не передаётся) и адреса в окне подтверждения входа Google (пока оно открыто, только
+  чтобы поймать адрес возврата; не сохраняются, странице заказа уходит только он сам). Правила магазина относят к данным о посещениях и адреса, с
   которыми браузер имеет дело, и требуют раскрывать их, даже если они обрабатываются только на устройстве; в кабинете
   пункт может называться иначе («web browsing activity») — смысл тот же.
 
@@ -175,6 +182,8 @@ On Claude's identity-verification page (version 1.2.0 and later): open https://p
 
 Key activation page (version 1.4.0 and later): activate.astrum.shop is the store's own page where a customer activates a subscription bought as a key from another shop. The content script runs there as well, but listens only on the page of a started activation, activate.astrum.shop/a/<id> (it opens only with a real key), and only in the top-level tab, never inside a frame on another site. There it behaves exactly like the order page: the session is passed only when the user clicks «Передать сессию» (Pass the session). On the key entry page (https://activate.astrum.shop) the extension takes no action.
 
+Google sign-in confirmation (version 1.5.0 and later): when activating Gemini the service may ask to confirm the sign-in to the user's Google account. The store's order page then shows a button, and on a real click the extension opens Google's verification window (accounts.google.com/embedded/setup/…) and, when Google redirects back to its app address, gives that address to the order page and closes the window. This needs a live Gemini order waiting for the confirmation, so it cannot be shown without one; nothing in the extension types or clicks anything in the Google window.
+
 With an order (a demo order, nothing is charged): <ссылка>. Sign in to claude.ai in the same browser, open the link and click «Передать сессию Claude» (Pass the Claude session). The session is placed into the order form and the tile shows the masked account e-mail. You do not need to press «Включить» (Activate).
 ```
 
@@ -185,6 +194,27 @@ With an order (a demo order, nothing is charged): <ссылка>. Sign in to cla
 1. `PRIVACY.md` и этот файл соответствуют тому, что расширение делает сейчас.
 2. Архив собран командой `node pack.mjs chrome --zip` (тесты зелёные), номер версии новый.
 3. Снимки соответствуют тому, как расширение выглядит сейчас.
+
+### Что нового в 1.5.0 и что поменять в кабинете
+
+⚠️ На 19.12.2026 в магазине стоит 1.4.0 (версии 1.4.1 и 1.4.2 не подавались), поэтому из кабинета перевписывается всё, что менялось
+в 1.4.1, 1.4.2 и 1.5.0 вместе: все шесть текстов раздела 2, виды данных, подробное описание (раздел 1) и инструкции (раздел 4).
+
+Новое: подтверждение входа Google при включении Gemini. Если сервис просит подтвердить вход, страница заказа показывает кнопку;
+по настоящему нажатию на неё расширение открывает отдельное окно с проверкой входа Google (только адрес
+`accounts.google.com/embedded/setup/…`), ловит адрес приложения Google, на который он возвращает человека, закрывает окно и
+отдаёт адрес странице заказа. Пока окно открыто (не дольше пятнадцати минут), расширение видит адреса переходов в нём, адреса
+перенаправлений в ответах страниц google.com и подключает к ним скрипт `watch.js`, который называет только адреса приложения,
+на которые страница собирается перейти. Пароль, коды и содержимое страниц Google оно не читает и ничего не вводит.
+Новое право — `webRequest` (только наблюдение, без блокировки): предупреждения при установке у него нет, обновление у
+поставивших проходит без согласия. Права `webNavigation` и `tabs` не нужны и не запрашиваются (проверено живьём в Chrome for
+Testing 148: все семь способов возврата — перенаправление сервера, переход страницы, ссылка, мета-обновление, форма и
+промежуточная страница — ловятся без них).
+В кабинете заново вписать: «единственное назначение», обоснования `activeTab`, `scripting`, доступа к сайтам и НОВОЕ обоснование
+`webRequest` (раздел 2: все блоки в пределах 1 000 знаков), «Web history» в видах данных; в инструкции для проверки — абзац про
+подтверждение входа Google (раздел 4); политика — обновлённый `PRIVACY.md` (новые п. 1.3, 2.6, 3.6, 4.4, изменены 2.4 и 6.1,
+обе версии языков). Подробное описание (раздел 1) и снимки — без изменений. Если 1.4.2 ещё на проверке — отменить её и загрузить
+архив 1.5.0 (в нём всё, что было в 1.4.2).
 
 ### Что нового в 1.4.2 и что поменять в кабинете
 

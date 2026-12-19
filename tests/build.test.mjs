@@ -32,8 +32,12 @@ for (const target of ['chrome', 'firefox']) {
     const manifest = manifestOf(target)
     // `activeTab` — единственное право для страницы проверки личности Claude: браузер выдаёт его на вкладку, где нажали
     // значок, без предупреждения при установке. Ни `tabs`, ни сайта Anthropic или Telegram в доступах нет и быть не должно.
-    assert.deepEqual([...manifest.permissions].sort(), ['activeTab', 'cookies', 'scripting'])
+    // `webRequest` (1.5.0) — только наблюдение за ответами в окне подтверждения входа Google (`confirm.js`): отдельного
+    // предупреждения при установке у него нет. ⚠️ `webNavigation` («Чтение истории») в магазинной сборке НЕТ и быть не должно:
+    // он бывает только в диагностической (`pack.mjs --diag`); без него возврат Google ловится всеми семью способами (живой прогон).
+    assert.deepEqual([...manifest.permissions].sort(), ['activeTab', 'cookies', 'scripting', 'webRequest'])
     assert.equal(manifest.permissions.includes('tabs'), false)
+    assert.equal(manifest.permissions.includes('webNavigation'), false)
     assert.equal(manifest.optional_permissions, undefined)
     assert.equal(manifest.optional_host_permissions, undefined)
     assert.equal(manifest.host_permissions.some((h) => /anthropic|t\.me/.test(h)), false)
@@ -96,6 +100,28 @@ for (const target of ['chrome', 'firefox']) {
     assert.equal(JSON.stringify(buildManifest(manifestOf(target), { copyOnly: true, dev: true })).includes('localhost'), false)
   })
 }
+
+test('диагностическая сборка (--diag) прибавляет право webNavigation и в магазин не идёт', () => {
+  for (const target of ['chrome', 'firefox']) {
+    const store = manifestOf(target)
+    const diag = buildManifest(store, { diag: true })
+    assert.deepEqual(diag.permissions, [...store.permissions, 'webNavigation'])
+    assert.match(diag.name, /\(diag\)/)
+    // Остальное — как в магазинной: ни сайтов, ни скриптов сверх.
+    assert.deepEqual(diag.host_permissions, store.host_permissions)
+    assert.deepEqual(diag.content_scripts, store.content_scripts)
+    // Без флага её нет.
+    assert.equal(buildManifest(store, {}).permissions.includes('webNavigation'), false)
+    // «Только Скопировать» узкая сборка: ни сети, ни сайтов магазина.
+    assert.deepEqual(buildManifest(store, { copyOnly: true }).permissions, ['cookies'])
+  }
+  // Архив для магазина — не из диагностической сборки, и тесты при этом даже не запускаются.
+  let ran = false
+  assert.throws(() => preflight({ diag: true, zip: true }, () => (ran = true)), /только без --diag/)
+  assert.equal(ran, false)
+  preflight({ diag: true }, () => (ran = true))
+  assert.equal(ran, false)
+})
 
 test('архив для магазина: сначала тесты, красные — архива нет; без архива тесты не гоняются', () => {
   let ran = 0
@@ -369,30 +395,49 @@ test('описание в магазине без «ключевых слов»:
   assert.deepEqual(repeated, [], `слова повторены пять раз и больше: ${repeated.map(([stem, n]) => `${stem}… ${n}`).join(', ')}`)
 })
 
-test('у чужой вкладки расширение читает только адрес: два запроса к вкладкам, скрипты — только на нашем сайте', () => {
+test('у чужой вкладки расширение читает только адрес: два запроса к вкладкам, скрипты — на нашем сайте и в окне проверки Google', () => {
   const all = sources.map((file) => [file, bare(file)])
+  const only = (file, pattern) => all.every(([name, text]) => pattern.test(text) === (name === file))
   // Окно спрашивает вкладки ровно двумя запросами: открытые вкладки нашего сайта и одну вкладку перед глазами.
   const asked = [...bare('popup.js').matchAll(/tabs\.query\(([^)]*)\)/g)].map((m) => m[1].replace(/\s+/g, ' ').trim())
   assert.deepEqual(asked.sort(), ['{ active: true, lastFocusedWindow: true }', '{ url: MATCHES }'].sort())
   // Фон и скрипт страницы вкладок других сайтов не перебирают: единственный запрос — только наш сайт.
-  for (const file of ['background.js', 'content.js', 'router.js', 'reader.js']) {
+  for (const file of ['background.js', 'content.js', 'router.js', 'reader.js', 'confirm.js', 'watch.js']) {
     const queries = [...bare(file).matchAll(/tabs\.query\(([^)]*)\)/g)].map((m) => m[1].replace(/\s+/g, ' ').trim())
     assert.ok(queries.every((q) => q === '{ url: MATCHES }'), `${file}: ${queries}`)
   }
-  // Какие методы вкладок и окон вообще используются — закрытый список; остального (снимок вкладки, история, перехват
-  // сети, перебор окон) нет.
+  // Какие методы вкладок и окон вообще используются — закрытый список; остального (снимок вкладки, история, перебор окон)
+  // нет. Окно подтверждения входа Google (1.5.0) прибавило события вкладок и окон — и только в `confirm.js`, где каждое
+  // событие смотрит лишь вкладку своего окна (`tests/confirm.test.mjs`: чужие вкладки не дают ничего).
   const used = (api, files = all) => new Set(files.flatMap(([, text]) => [...text.matchAll(new RegExp(`\\b(?:api|chrome|browser)\\.${api}\\.(\\w+)`, 'g'))].map((m) => m[1])))
-  assert.deepEqual([...used('tabs')].sort(), ['create', 'query', 'sendMessage', 'update'])
-  assert.deepEqual([...used('windows')].sort(), ['update'])
-  // `scripting` — только у фона, только `executeScript`, только файлами самого расширения и только в вкладки нашего сайта.
-  assert.deepEqual([...used('scripting')], ['executeScript'])
-  for (const [file, text] of all) assert.equal(/\bscripting\./.test(text), file === 'background.js', `${file}: scripting`)
+  assert.deepEqual([...used('tabs')].sort(), ['create', 'onRemoved', 'onUpdated', 'query', 'sendMessage', 'update'])
+  assert.deepEqual([...used('windows')].sort(), ['create', 'onRemoved', 'remove', 'update'])
+  for (const name of ['onRemoved', 'onUpdated']) assert.ok(only('confirm.js', new RegExp(`\\btabs\\.${name}\\b`)), `tabs.${name} — только в confirm.js`)
+  for (const name of ['create', 'onRemoved', 'remove']) assert.ok(only('confirm.js', new RegExp(`\\bwindows\\.${name}\\b`)), `windows.${name} — только в confirm.js`)
+  // `scripting`: у фона — `executeScript` файлами самого расширения в открытые вкладки нашего сайта; у окна подтверждения —
+  // подключение `watch.js` к страницам Google на время проверки и снятие его. Больше нигде.
+  assert.deepEqual([...used('scripting')].sort(), ['executeScript', 'registerContentScripts', 'unregisterContentScripts'])
+  assert.ok(only('background.js', /\bscripting\.executeScript\b/), 'executeScript — только у фона')
+  for (const name of ['registerContentScripts', 'unregisterContentScripts']) assert.ok(only('confirm.js', new RegExp(`\\bscripting\\.${name}\\b`)), `${name} — только в confirm.js`)
   const background = bare('background.js')
   assert.match(background, /for \(const tab of tabs\)[\s\S]{0,200}scripting\.executeScript\(\{ target: \{ tabId: tab\.id \}, files: CONTENT_FILES \}\)/)
   assert.match(background, /const tabs = await siteTabs\(\)/)
-  // Название страницы, значок и «адрес в ожидании» у вкладок не читаются нигде, историю и перехват сети расширение не трогает.
+  const confirm = bare('confirm.js')
+  assert.match(confirm, /const WATCH_URLS = \['https:\/\/\*\.google\.com\/\*'\]/, 'скрипт окна — только страницы Google')
+  assert.match(confirm, /registerContentScripts\(\[\s*\{ id: WATCH_ID, matches: WATCH_URLS, js: \['watch\.js'\], runAt: 'document_start', allFrames: true, persistAcrossSessions: false \},\s*\]\)/)
+  // Сеть: только наблюдение за ответами страниц Google, только в `confirm.js`, без блокировки и без правки запросов.
+  assert.deepEqual([...used('webRequest')].sort(), ['onBeforeRedirect', 'onHeadersReceived'])
+  assert.ok(only('confirm.js', /\bwebRequest\b/), 'webRequest — только в confirm.js')
+  assert.equal(/webRequestBlocking|['"]blocking['"]|requestHeaders|extraHeaders|redirectUrl\s*[:=]/.test(confirm.replace(/d\.redirectUrl/g, '')), false, 'webRequest не блокирует и не правит')
+  assert.match(confirm, /\{ urls: WATCH_URLS \}/)
+  // Переходы браузера (`webNavigation`, «Чтение истории») — только у диагностической сборки и только в `confirm.js`: права в
+  // манифесте нет, код обращается к ним лишь если право выдано.
+  assert.deepEqual([...used('webNavigation')].sort(), ['onBeforeNavigate', 'onErrorOccurred'])
+  assert.ok(only('confirm.js', /\bwebNavigation\b/), 'webNavigation — только в confirm.js')
+  for (const target of ['chrome', 'firefox']) assert.equal(manifestOf(target).permissions.includes('webNavigation'), false, `${target}: webNavigation в магазинной сборке`)
+  // Название страницы, значок и «адрес в ожидании» у вкладок не читаются нигде, историю расширение не трогает.
   for (const [file, text] of all) {
-    assert.equal(/favIconUrl|pendingUrl|captureVisibleTab|webNavigation|webRequest|\bhistory\./.test(text), false, `${file}: лишнее у вкладки`)
+    assert.equal(/favIconUrl|pendingUrl|captureVisibleTab|\bhistory\./.test(text), false, `${file}: лишнее у вкладки`)
   }
 })
 
@@ -480,10 +525,10 @@ test('сведения о браузере Claude заявлены одинак�
   assert.ok(readme.replace(/\s+/g, ' ').includes('сведения о вашем браузере'), 'README: нет сведений о браузере')
   assert.match(readme, /details of your browser are passed with the session/)
   // Дата политики — не старше правки.
-  assert.match(ru, /Последнее изменение: 18 декабря 2026/)
-  // Новых доступов нет: cookie и сайты сервисов уже заявлены, версия манифеста — 1.4.2 у обоих.
-  assert.equal(manifestOf('chrome').version, '1.4.2')
-  assert.equal(manifestOf('firefox').version, '1.4.2')
+  assert.match(ru, /Последнее изменение: 19 декабря 2026/)
+  // Версия манифеста у обоих — 1.5.0 (подтверждение входа Google, право `webRequest`).
+  assert.equal(manifestOf('chrome').version, '1.5.0')
+  assert.equal(manifestOf('firefox').version, '1.5.0')
 })
 
 // ⚠️⚠️ С 1.4.2 сведения о браузере бывают и у ChatGPT, Grok и Higgsfield (`services.PROFILE`): номер устройства сервиса (имя cookie — из таблицы),
@@ -522,8 +567,8 @@ test('что расширение читает у ChatGPT, Grok и Higgsfield с
     const hosts = manifestOf(browser).host_permissions
     for (const spec of Object.values(S.PROFILE)) assert.ok(hosts.includes(`${spec.url}/*`), `${browser}: нет доступа к ${spec.url}`)
   }
-  // Ни одного нового права: `cookies` и сайты сервисов у расширения уже были.
-  assert.deepEqual(manifestOf('chrome').permissions, ['activeTab', 'cookies', 'scripting'])
+  // Ни одного нового права ради этих сведений: `cookies` и сайты сервисов у расширения уже были.
+  assert.deepEqual(manifestOf('chrome').permissions, ['activeTab', 'cookies', 'scripting', 'webRequest'])
 })
 
 // ⚠️ Подсказки браузера, которые расширение запрашивает (`getHighEntropyValues`), названы в политике, карточке и README СЛОВАМИ — каждая, а не «система и
@@ -578,8 +623,8 @@ test('что расширение читает у Claude сверх сессии
   assert.equal(S.CLAUDE_PROFILE_URL, 'https://claude.ai')
   const hosts = manifestOf('chrome').host_permissions
   assert.ok(hosts.includes('https://claude.ai/*'))
-  // Ни одного нового права и ни одного нового сайта: `cookies` и `claude.ai` у расширения уже были.
-  assert.deepEqual(manifestOf('chrome').permissions, ['activeTab', 'cookies', 'scripting'])
+  // Ни одного нового права и ни одного нового сайта ради этих сведений: `cookies` и `claude.ai` у расширения уже были.
+  assert.deepEqual(manifestOf('chrome').permissions, ['activeTab', 'cookies', 'scripting', 'webRequest'])
 })
 
 // ⚠️ Поля вкладки «Privacy practices» кабинета магазина — не длиннее 1 000 знаков: длиннее кабинет не принимает (счётчик под полем; при подаче
@@ -593,8 +638,8 @@ test('поля «Privacy practices» в карточке — не длиннее
   const fields = [...listing.slice(from, to).matchAll(/### ([^\n]+)\n+```text\n([\s\S]*?)\n```/g)].map((m) => [m[1], m[2]])
   assert.deepEqual(
     fields.map(([name]) => name.split(' ')[0]),
-    ['Единственное', 'Обоснование', 'Обоснование', 'Обоснование', 'Обоснование'],
-    'поля раздела 2: назначение и четыре обоснования'
+    ['Единственное', 'Обоснование', 'Обоснование', 'Обоснование', 'Обоснование', 'Обоснование'],
+    'поля раздела 2: назначение и пять обоснований (activeTab, cookies, scripting, webRequest, сайты)'
   )
   // Кабинет считает знаки так же, как `String.length` (кириллица и кавычки-ёлочки — по одному).
   for (const [name, text] of fields) assert.ok(text.length <= 1000, `${name}: ${text.length} знаков, кабинет примет не больше 1 000`)

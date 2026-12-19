@@ -1,17 +1,20 @@
 # Расширение astrum.shop: какие данные оно видит
 
-Последнее изменение: 18 декабря 2026 · [English version](#english-version)
+Последнее изменение: 19 декабря 2026 · [English version](#english-version)
 
 **Коротко.** Расширение передаёт сессию Claude, ChatGPT, Grok, Higgsfield или Gemini в ваш заказ на [astrum.shop](https://astrum.shop) —
 только по вашему нажатию. А если вы нажали его значок на странице проверки личности Claude, окно предлагает пройти её
-за вас и по кнопке открывает страницу оформления этой услуги на сайте магазина. Расширение ничего не хранит, своего
-сервера у него нет, сторонней рекламы и счётчиков в нём нет.
+за вас и по кнопке открывает страницу оформления этой услуги на сайте магазина. Если при включении Gemini нужно
+подтвердить вход в Google, расширение по вашему нажатию открывает окно проверки Google и передаёт странице заказа адрес
+возврата. Расширение ничего не хранит, своего сервера у него нет, сторонней рекламы и счётчиков в нём нет.
 
 ### 1. Зачем нужно расширение
 
 1.1. Расширение astrum.shop для браузера передаёт сессию Claude, ChatGPT, Grok, Higgsfield или Gemini в ваш заказ на сайте astrum.shop — чтобы мы включили оплаченную подписку на вашем аккаунте. Если подписку вам продал другой магазин ключом, расширение передаёт сессию на страницу активации этого ключа на activate.astrum.shop — для неё это тот же заказ. Сессия — это уже выполненный вход в сервис. Пароль расширение не видит и не спрашивает.
 
 1.2. Второе, что делает расширение: если вы нажали его значок на странице проверки личности Claude (https://portal.anthropic.com/verify), окно предлагает пройти эту проверку за вас — это услуга магазина astrum.shop — и по кнопке «Пройти за меня» открывает в новой вкладке страницу оформления этой услуги на сайте магазина. Других назначений у расширения нет. В нём нет сторонней рекламы, счётчиков посещений и стороннего кода; код из сети оно не загружает. Код расширения открыт и лежит в этом репозитории.
+
+1.3. Третье, что делает расширение: если при включении Gemini сервис просит подтвердить вход в ваш аккаунт Google, страница заказа показывает кнопку, а расширение по вашему нажатию на неё открывает отдельное окно с проверкой входа Google и передаёт странице заказа адрес, на который Google вернул вас после проверки. В этом окне вы сами проходите проверку на странице Google — расширение ничего за вас не вводит и не нажимает.
 
 ### 2. Что расширение видит
 
@@ -26,9 +29,11 @@
 
 2.3. На странице заказа astrum.shop (и на странице активации по ключу activate.astrum.shop) расширение узнаёт, сессию какого сервиса ждёт заказ, а также номер и название заказа — чтобы показать их в своём окне.
 
-2.4. Другие сайты и историю браузера расширение не видит — кроме адреса вкладки, на которой вы нажали значок (п. 2.5). Пароли, платёжные данные, переписку и содержимое ваших аккаунтов оно не читает. Переписку в Gmail, файлы Google Drive, календарь и остальные сервисы Google — тоже не читает: со страниц google.com оно смотрит только набор ваших cookie входа в Google (чтобы собрать сессию Gemini) и страницу самого Gemini gemini.google.com (чтобы узнать, какая почта сейчас выбрана); если на ней адреса нет или она не открылась — страницу вашего профиля myaccount.google.com.
+2.4. Другие сайты и историю браузера расширение не видит — кроме адреса вкладки, на которой вы нажали значок (п. 2.5), и адресов окна подтверждения входа Google (п. 2.6). Пароли, платёжные данные, переписку и содержимое ваших аккаунтов оно не читает. Переписку в Gmail, файлы Google Drive, календарь и остальные сервисы Google — тоже не читает: со страниц google.com оно смотрит только набор ваших cookie входа в Google (чтобы собрать сессию Gemini) и страницу самого Gemini gemini.google.com (чтобы узнать, какая почта сейчас выбрана); если на ней адреса нет или она не открылась — страницу вашего профиля myaccount.google.com.
 
 2.5. Когда вы нажимаете значок расширения, браузер даёт ему временный доступ к вкладке, на которой вы нажали (право «Активная вкладка», activeTab; при установке оно предупреждения не вызывает). Расширение читает у этой вкладки только адрес — чтобы узнать, не страница ли это проверки личности Claude (portal.anthropic.com/verify). Название и содержимое страницы оно не читает и не меняет, других вкладок не просматривает; если это другая страница, адрес просто игнорируется. Браузер отзывает этот доступ, когда вы уходите на другой сайт или закрываете вкладку.
+
+2.6. Пока открыто окно подтверждения входа Google (п. 1.3), расширение следит за одним: на какой адрес приложения Google вернул вас после проверки (он начинается с com.google.sso. и содержит одноразовый код входа). Для этого оно видит адреса, на которые идут переходы в этом окне, и адреса перенаправлений в ответах страниц google.com (право «Наблюдение за сетью», webRequest: расширение только наблюдает, запросы не блокирует и не меняет), а на время проверки подключает к страницам google.com маленький скрипт, который сообщает только адреса приложения, на которые страница собирается перейти. Всё остальное — заголовки, cookie, содержимое страниц, то, что вы вводите, — расширение отбрасывает сразу и не читает. Окно открывается только на адрес проверки входа Google (accounts.google.com/embedded/setup/…) и только по вашему нажатию на кнопку на странице заказа; вкладки, которые вы открыли сами, расширение в этом не затрагивает.
 
 ### 3. Когда и куда уходит сессия
 
@@ -42,6 +47,8 @@
 
 3.5. Кнопка «Пройти за меня» открывает в новой вкладке страницу оформления услуги на сайте магазина (https://astrum.shop/checkout?product=claude-identity-check&kyc_mode=portal) — обычную ссылку, как если бы вы открыли её сами. Адрес вашей вкладки и любые другие данные в неё не добавляются. Без вашего нажатия на кнопку ничего не открывается.
 
+3.6. Адрес возврата Google (п. 2.6) уходит только странице заказа, на которой вы нажали кнопку, и только если он совпадает с заданием этого заказа; окно проверки при этом закрывается. Страница передаёт его магазину, чтобы сервис включения подтвердил вход, — как и сессию (п. 5.1). Другим сайтам, сервисам и людям расширение его не отправляет.
+
 ### 4. Что расширение хранит
 
 4.1. Сессию и сведения о браузере (п. 2.1) расширение не хранит: читает их в момент нажатия и сразу отдаёт.
@@ -49,6 +56,8 @@
 4.2. Не дольше минуты в памяти браузера остаются: вошли ли вы в сервис, почта в скрытом виде и название тарифа — чтобы окно расширения открывалось сразу. На диск расширение ничего не записывает и журналов не ведёт.
 
 4.3. Адрес вкладки не сохраняется: окно держит его в памяти, пока открыто, и забывает при закрытии. На диск, в журналы и в сеть он не попадает.
+
+4.4. Адрес возврата Google и адреса окна проверки (п. 2.6) расширение держит в памяти, пока окно проверки открыто — не дольше пятнадцати минут, — и забывает, когда окно закрылось. На диск они не записываются; в журнал расширения для разработчика попадают только адреса без запроса и без кода (схема, сайт и путь).
 
 ### 5. Что происходит с сессией в заказе
 
@@ -64,7 +73,8 @@
 
 - «Файлы cookie» (cookies) — узнать, вошли ли вы в сервис, и прочитать сессию Claude, Grok, Higgsfield и Gemini (для Gemini это набор cookie вашего входа в Google), а также cookie со сведениями о браузере (п. 2.1): у Claude — cookie claude.ai, у ChatGPT — oai-did, у Grok — grok_device_id;
 - доступ к сайтам claude.ai, chatgpt.com, grok.com, higgsfield.ai и google.com — узнать почту и тариф аккаунта, прочитать сессию ChatGPT и собрать сессию Gemini (с google.com — только набор ваших cookie входа в Google, страницу Gemini gemini.google.com и, как запасную, страницу вашего профиля myaccount.google.com — за выбранной почтой). Для google.com доступ запрошен и по http://, и по https://: часть cookie входа Google (SID, HSID, APISID) не помечена как защищённая, а браузер отдаёт такие cookie расширению только при доступе по http://. Сами запросы расширение отправляет только по https://;
-- доступ к сайтам astrum.shop и activate.astrum.shop и «Скрипты» (scripting) — связать расширение со страницей вашего заказа или активации по ключу, в том числе во вкладке, которая уже была открыта при установке;
+- доступ к сайтам astrum.shop и activate.astrum.shop и «Скрипты» (scripting) — связать расширение со страницей вашего заказа или активации по ключу, в том числе во вкладке, которая уже была открыта при установке, а также на время проверки входа Google подключить к страницам google.com скрипт из п. 2.6;
+- «Наблюдение за сетью» (webRequest) — заметить в окне проверки входа Google ответ-перенаправление на адрес приложения (п. 2.6). Только наблюдение: расширение не блокирует и не меняет запросы и ничего из ответов не сохраняет; браузер не показывает при установке отдельного предупреждения об этом праве;
 - «Активная вкладка» (activeTab) — узнать адрес вкладки, на которой вы нажали значок расширения, и показать окно для страницы проверки личности Claude. Браузер выдаёт этот доступ только по вашему нажатию и только на эту вкладку; расширение не читает и не меняет содержимое страниц.
 
 ### 7. Как отозвать доступ
@@ -88,7 +98,8 @@
 **In short.** The extension passes your Claude, ChatGPT, Grok, Higgsfield or Gemini session into your order on
 [astrum.shop](https://astrum.shop) — only when you click. And if you click its icon on Claude's identity-verification
 page, its window offers to complete that verification for you and, on a button press, opens the page for ordering that
-service on the store's website. The extension stores nothing, has no server of its own, and contains no third-party ads
+service on the store's website. If activating Gemini needs a Google sign-in confirmation, the extension — on your click —
+opens Google's verification window and gives the order page the return address. The extension stores nothing, has no server of its own, and contains no third-party ads
 or analytics.
 
 ### 1. What the extension is for
@@ -96,6 +107,8 @@ or analytics.
 1.1. The astrum.shop browser extension passes your Claude, ChatGPT, Grok, Higgsfield or Gemini session into your order on astrum.shop, so that we can activate the subscription you paid for on your own account. If another shop sold you the subscription as a key, the extension passes the session to the activation page of that key on activate.astrum.shop — for the extension it is the same kind of order. A session is a sign-in you have already completed. The extension never sees or asks for your password.
 
 1.2. The extension does one more thing: if you click its icon on Claude's identity-verification page (https://portal.anthropic.com/verify), its window offers to complete that verification for you — a service of the astrum.shop store — and, when you press «Пройти за меня» (Do it for me), opens the page for ordering that service on the store's website in a new tab. The extension has no other purpose. It contains no third-party ads, no analytics and no third-party code, and it does not load code from the network. Its source code is open and lives in this repository.
+
+1.3. The extension does a third thing: if, while activating Gemini, the service asks you to confirm your sign-in to your Google account, the order page shows a button, and when you click it the extension opens a separate window with Google's sign-in verification and gives the order page the address Google sent you back to after the check. You complete the check yourself on Google's page — the extension types and clicks nothing for you.
 
 ### 2. What the extension reads
 
@@ -110,9 +123,11 @@ or analytics.
 
 2.3. On the astrum.shop order page (and on the key activation page on activate.astrum.shop) the extension learns which service's session the order is waiting for, and the order's number and title — to show them in its window.
 
-2.4. The extension has no access to other websites or to your browsing history — except the address of the tab on which you clicked its icon (clause 2.5). It does not read passwords, payment details, conversations or the contents of your accounts. Your Gmail, Google Drive, Calendar and other Google services are not read either: from google.com pages it only reads the set of your sign-in cookies for Google (to assemble the Gemini session) and the Gemini page gemini.google.com (to learn which e-mail is currently selected); if that page does not show an address or does not open, your profile page myaccount.google.com instead.
+2.4. The extension has no access to other websites or to your browsing history — except the address of the tab on which you clicked its icon (clause 2.5) and the addresses in the Google sign-in confirmation window (clause 2.6). It does not read passwords, payment details, conversations or the contents of your accounts. Your Gmail, Google Drive, Calendar and other Google services are not read either: from google.com pages it only reads the set of your sign-in cookies for Google (to assemble the Gemini session) and the Gemini page gemini.google.com (to learn which e-mail is currently selected); if that page does not show an address or does not open, your profile page myaccount.google.com instead.
 
 2.5. When you click the extension's icon, the browser gives it temporary access to the tab you clicked on (the «activeTab» permission; it shows no warning at install time). From that tab the extension reads only the address — to find out whether it is Claude's identity-verification page (portal.anthropic.com/verify). It does not read or change the page's title or contents and does not look at other tabs; if it is another page, the address is simply ignored. The browser revokes this access when you navigate to another site or close the tab.
+
+2.6. While the Google sign-in confirmation window (clause 1.3) is open, the extension watches for one thing: the app address Google sends you back to after the check (it starts with com.google.sso. and carries a one-time sign-in code). To do that it sees the addresses navigated to in that window and the redirect addresses in the responses of google.com pages (the «Observe network» permission, webRequest: the extension only observes — it does not block or change requests), and for the duration of the check it attaches a small script to google.com pages that reports only the app addresses the page is about to navigate to. Everything else — headers, cookies, page contents, what you type — is discarded at once and never read. The window opens only on Google's sign-in verification address (accounts.google.com/embedded/setup/…) and only when you click the button on the order page; tabs you opened yourself are not touched.
 
 ### 3. When and where the session goes
 
@@ -126,6 +141,8 @@ or analytics.
 
 3.5. The «Пройти за меня» (Do it for me) button opens the page for ordering that service on the store's website (https://astrum.shop/checkout?product=claude-identity-check&kyc_mode=portal) in a new tab — a plain link, just as if you opened it yourself. The address of your tab and any other data are not added to it. Nothing is opened until you press the button.
 
+3.6. The Google return address (clause 2.6) goes only to the order page on which you clicked the button, and only if it matches that order's task; the verification window is closed afterwards. The page passes it on to the store so that the activation service can confirm the sign-in — as with the session (clause 5.1). The extension sends it to no other website, service or person.
+
 ### 4. What the extension stores
 
 4.1. The extension does not store the session or the browser details (clause 2.1): it reads them at the moment you click and hands them over immediately.
@@ -133,6 +150,8 @@ or analytics.
 4.2. For no longer than one minute the browser's memory holds: whether you are signed in, the masked e-mail and the plan name — so that the extension window opens instantly. The extension writes nothing to disk and keeps no logs.
 
 4.3. The tab address is not stored: the window keeps it in memory while it is open and forgets it when it closes. It reaches no disk, no logs and no network.
+
+4.4. The Google return address and the verification window's addresses (clause 2.6) are kept in memory while the verification window is open — for at most fifteen minutes — and forgotten when it closes. They are not written to disk; the extension's developer log gets only addresses without the query and without the code (scheme, site and path).
 
 ### 5. What happens to the session in the order
 
@@ -148,7 +167,8 @@ or analytics.
 
 - cookies — to learn whether you are signed in and to read the Claude, Grok, Higgsfield and Gemini session (for Gemini this is the set of cookies of your sign-in to Google), and the cookies with the browser details (clause 2.1): for Claude — the claude.ai cookies, for ChatGPT — oai-did, for Grok — grok_device_id;
 - access to claude.ai, chatgpt.com, grok.com, higgsfield.ai and google.com — to learn the account e-mail and plan, read the ChatGPT session and assemble the Gemini session (on google.com — only the set of your sign-in cookies for Google, the Gemini page gemini.google.com and, as a fallback, your profile page myaccount.google.com — for the selected e-mail). Access to google.com is requested for both http:// and https:// addresses: some of Google's sign-in cookies (SID, HSID, APISID) are not marked Secure, and the browser hands such cookies to an extension only when it holds an http:// permission for that host. The extension itself sends requests only over https://;
-- access to astrum.shop and activate.astrum.shop and scripting — to connect the extension to your order page or key activation page, including a tab that was already open when the extension was installed;
+- access to astrum.shop and activate.astrum.shop and scripting — to connect the extension to your order page or key activation page, including a tab that was already open when the extension was installed, and, for the duration of a Google sign-in check, to attach the script from clause 2.6 to google.com pages;
+- webRequest («Observe network») — to notice, in the Google sign-in confirmation window, the redirect response to the app address (clause 2.6). Observation only: the extension does not block or change requests and stores nothing from the responses; the browser shows no separate install warning for this permission;
 - activeTab — to learn the address of the tab on which you clicked the extension's icon and to show the window for Claude's identity-verification page. The browser grants this access only when you click and only for that tab; the extension does not read or change the contents of pages.
 
 ### 7. How to revoke access
