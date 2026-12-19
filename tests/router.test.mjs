@@ -23,8 +23,13 @@ function make({ origins = [SITE], clock = { t: 1_000_000 }, signedOut = false, c
       asked.push(['status', service, opts && opts.account === false ? 'без почты' : 'с почтой'])
       return { signedIn: true, account: 'alex•••@example.com', plan: 'Max' }
     },
+    // Список аккаунтов Gemini: только маски (полных адресов у чтения для страницы нет).
+    accountList: async (service) => {
+      asked.push(['accountList', service])
+      return { ok: true, list: ['alex•••@example.com', 'work•••@example.com'] }
+    },
     session: async (service, opts) => {
-      asked.push(['session', service, ...(opts && opts.profile ? ['с профилем'] : [])])
+      asked.push(['session', service, ...(opts && opts.profile ? ['с профилем'] : []), ...(opts && opts.account ? [JSON.stringify(opts.account)] : [])])
       // ⚠️ Чтение здесь отдаёт профиль всякий раз, как о нём спросили: что окну он не уходит никогда, решает фон.
       if (signedOut) return { ok: false, code: 'signed_out' }
       return { ok: true, value: 'SECRET-' + service, ...(opts && opts.profile ? { profile: { device_id: 'DEVICE-' + service } } : {}) }
@@ -293,4 +298,47 @@ test('окно подтверждения входа: «окно живо?» —
   assert.deepEqual(await router.handle({ type: 'confirm-ping' }, ourPopup), { alive: false })
   assert.equal(await router.handle({ type: 'confirm-ping' }, orderTab({ id: 'another-extension' })), undefined)
   assert.deepEqual(pinged, [7, 8])
+})
+
+// ───── Выбор аккаунта Google (Gemini) ─────
+
+const NEED_UNAVAILABLE = { ok: false, code: 'unavailable' }
+
+test('список аккаунтов: странице заказа — то, что отдало чтение (маски); окну, не-заказу и чужому — нет, чтение не зовётся', async () => {
+  const { router, asked } = make({ origins: [SITE, ACTIVATE_SITE] })
+  const answer = { ok: true, list: ['alex•••@example.com', 'work•••@example.com'] }
+  assert.deepEqual(await router.handle({ type: 'accounts', service: 'gemini' }, orderTab()), answer)
+  // Страница попытки на поддомене активации — тоже заказ (как у окна подтверждения).
+  assert.deepEqual(await router.handle({ type: 'accounts', service: 'gemini' }, orderTab({ url: ACTIVATE_SITE + ATTEMPT_PATH })), answer)
+  assert.deepEqual(asked, [['accountList', 'gemini'], ['accountList', 'gemini']])
+  asked.length = 0
+  assert.deepEqual(await router.handle({ type: 'accounts', service: 'gemini' }, ourPopup), NEED_UNAVAILABLE)
+  assert.deepEqual(await router.handle({ type: 'accounts', service: 'gemini' }, orderTab({ url: `${SITE}/catalog` })), NEED_UNAVAILABLE)
+  assert.deepEqual(await router.handle({ type: 'accounts', service: 'gemini' }, orderTab({ tab: undefined })), undefined)
+  assert.equal(await router.handle({ type: 'accounts', service: 'gemini' }, orderTab({ url: 'https://evil.example/order/1' })), undefined)
+  for (const service of ['claude', 'chatgpt', 'gmail', undefined, 7]) {
+    assert.deepEqual(await router.handle({ type: 'accounts', service }, orderTab()), NEED_UNAVAILABLE, String(service))
+  }
+  assert.deepEqual(asked, [])
+})
+
+test('сессия с выбранным аккаунтом: до чтения доходят номер и маска (лишнее срезано); негодное — отказ без чтения; у других сервисов не берём', async () => {
+  const { router, asked } = make()
+  const account = { index: 1, mask: 'work•••@example.com' }
+  await router.handle({ type: 'session', service: 'gemini', account: { ...account, email: 'work.scar@example.com' } }, orderTab())
+  assert.deepEqual(asked, [['session', 'gemini', JSON.stringify(account)]])
+  asked.length = 0
+  for (const bad of [{ index: 0, mask: account.mask }, { index: 9, mask: account.mask }, { index: 1, mask: 'work.scar@example.com' }, { index: '1', mask: account.mask }, {}, 'x', 5]) {
+    assert.deepEqual(await router.handle({ type: 'session', service: 'gemini', account: bad }, orderTab()), { ok: false, code: 'bad_account' }, JSON.stringify(bad))
+  }
+  assert.deepEqual(asked, [])
+  // Без названия (или с null) — основной аккаунт, чтение без `account`.
+  for (const message of [{ type: 'session', service: 'gemini' }, { type: 'session', service: 'gemini', account: null }]) {
+    await router.handle(message, orderTab())
+  }
+  assert.deepEqual(asked, [['session', 'gemini'], ['session', 'gemini']])
+  asked.length = 0
+  // Сервис без выбора аккаунта название не берёт.
+  await router.handle({ type: 'session', service: 'claude', account }, orderTab())
+  assert.deepEqual(asked, [['session', 'claude']])
 })

@@ -9,6 +9,7 @@ const require = createRequire(import.meta.url)
 const { createReader, ACCOUNT_TTL_MS } = require('../src/reader.js')
 
 const S = require('../src/services.js')
+const P = require('../src/protocol.js')
 
 const SESSION_KEY = 'sk-ant-sid01-' + 'A'.repeat(40)
 const CHATGPT_PAGE = JSON.stringify({ user: { id: 'user-1', email: 'alexander@example.com' }, accessToken: 'eyJ.x.y', expires: '2026-12-01' })
@@ -969,4 +970,205 @@ test('сведения о браузере: Firefox без userAgentData — с�
   assert.equal((await firefox.reader.session('claude', { profile: true })).profile.platform, 'macOS')
   const linux = world({ jar: CLAUDE_JAR, userAgent: { data: { platform: 'Linux', getHighEntropyValues: async () => HIGH }, platform: 'Linux x86_64' } })
   assert.equal('platform' in (await linux.reader.session('claude', { profile: true })).profile, false)
+})
+
+// ───── Gemini: выбор аккаунта из списка вошедших в браузере ─────
+// Cookie входа у Google общие на все аккаунты браузера; какой аккаунт «этот», решает адрес страницы: у основного — `/app`, у
+// остальных — `/u/<N>/app`. Форму проверили вживую 19.12.2026: `/app/u/<N>` — 404, `/u/<N>/app` — маршрут Gemini (на него
+// сервер отвечает переходом, как на знакомый). Первая сборка списка брала `/app/u/<N>` и молча не работала бы.
+
+const geminiAt = (n) => (n === 0 ? GEMINI_PAGE_URL : `https://gemini.google.com/u/${n}/app`)
+const geminiPage = (email) => `<html><script>window.WIZ_global_data = {"oPEP7c":"${email}","dhtmlc":"true"};</script></html>`
+const ACCOUNTS = ['alexander@example.com', 'work.scar@example.com', 'third@example.org']
+const MASKS = ['alex•••@example.com', 'work•••@example.com', 'th•••@example.org']
+/** Браузер с тремя вошедшими аккаунтами; `/u/3/app` не отвечает — это конец списка. Страницы можно заменить. */
+const accountsWorld = ({ pages = {}, ...rest } = {}) =>
+  world({
+    jar: { google: GOOGLE_LOGIN_COOKIES },
+    pages: { ...Object.fromEntries(ACCOUNTS.map((email, n) => [geminiAt(n), geminiPage(email)])), ...pages },
+    ...rest,
+  })
+const CHOSEN = { index: 1, mask: MASKS[1] }
+
+test('Gemini: страница аккаунта по номеру — /app у основного, /u/N/app у остальных (/app/u/N — не маршрут, 404)', () => {
+  assert.equal(S.googleAccountUrl(0), 'https://gemini.google.com/app')
+  assert.equal(S.googleAccountUrl(1), 'https://gemini.google.com/u/1/app')
+  assert.equal(S.googleAccountUrl(9), 'https://gemini.google.com/u/9/app')
+  for (const bad of [-1, 10, 1.5, '1', null, undefined, NaN, '../x', {}]) assert.equal(S.googleAccountUrl(bad), null, String(bad))
+})
+
+test('Gemini, список аккаунтов: страницы по очереди — основной, /u/1/app, /u/2/app; наружу только маски; конец — страница без нового аккаунта', async () => {
+  const w = accountsWorld()
+  const got = await w.reader.accountList('gemini')
+  assert.deepEqual(got, { ok: true, list: MASKS })
+  assert.deepEqual(w.calls.fetch.map((c) => c.url), [geminiAt(0), geminiAt(1), geminiAt(2), geminiAt(3)])
+  // Полных адресов в ответе нет: дальше «Передать» зовёт только номер и маску.
+  assert.equal(JSON.stringify(got).includes('work.scar'), false)
+  assert.equal(JSON.stringify(got).includes('third@'), false)
+})
+
+test('Gemini, список: на несуществующий номер Google отвечает основным аккаунтом — это конец списка, а не второй аккаунт', async () => {
+  const w = accountsWorld({ pages: { [geminiAt(1)]: geminiPage(ACCOUNTS[0]) }, redirects: { [geminiAt(1)]: geminiAt(0) } })
+  assert.deepEqual(await w.reader.accountList('gemini'), { ok: true, list: [MASKS[0]] })
+  assert.deepEqual(w.calls.fetch.map((c) => c.url), [geminiAt(0), geminiAt(1)])
+  // Тот же адрес другим регистром — тот же аккаунт.
+  const caps = accountsWorld({ pages: { [geminiAt(0)]: geminiPage('Alexander@example.com'), [geminiAt(1)]: geminiPage('alexander@example.com') } })
+  assert.equal((await caps.reader.accountList('gemini')).list.length, 1)
+})
+
+test('Gemini, список: Google увёл на вход с номера > 0 — конец списка и «вышли» не ставим; с основной страницы — «вышли»', async () => {
+  const gone = accountsWorld({ pages: { [geminiAt(1)]: '<html>войдите</html>' }, redirects: { [geminiAt(1)]: SIGN_IN } })
+  assert.deepEqual(await gone.reader.accountList('gemini'), { ok: true, list: [MASKS[0]] })
+  assert.equal((await gone.reader.peek('gemini')).signedIn, true)
+  const out = accountsWorld({ pages: { [geminiAt(0)]: '<html>войдите</html>' }, redirects: { [geminiAt(0)]: SIGN_IN } })
+  assert.deepEqual(await out.reader.accountList('gemini'), { ok: false, code: 'signed_out' })
+  assert.deepEqual(out.calls.fetch.map((c) => c.url), [geminiAt(0)])
+  assert.equal((await out.reader.peek('gemini')).signedIn, false)
+})
+
+test('Gemini, список: cookie входа нет — «вышли» без единого запроса к Google', async () => {
+  const w = world({ jar: {}, pages: { [geminiAt(0)]: geminiPage(ACCOUNTS[0]) } })
+  assert.deepEqual(await w.reader.accountList('gemini'), { ok: false, code: 'signed_out' })
+  assert.equal(w.calls.fetch.length, 0)
+})
+
+test('Gemini, список: прочитанное держится минуту; два вопроса разом — один набор запросов; forget забывает; неудача не залипает', async () => {
+  const w = accountsWorld()
+  const [a, b] = await Promise.all([w.reader.accountList('gemini'), w.reader.accountList('gemini')])
+  assert.deepEqual(a, b)
+  const once = w.calls.fetch.length
+  assert.equal(once, 4)
+  await w.reader.accountList('gemini')
+  assert.equal(w.calls.fetch.length, once, 'из памяти')
+  w.clock.t += ACCOUNT_TTL_MS - 1
+  await w.reader.accountList('gemini')
+  assert.equal(w.calls.fetch.length, once, 'минута ещё не прошла')
+  w.clock.t += 2
+  await w.reader.accountList('gemini')
+  assert.equal(w.calls.fetch.length, once * 2, 'минута прошла — заново')
+  w.reader.forget('gemini')
+  await w.reader.accountList('gemini')
+  assert.equal(w.calls.fetch.length, once * 3, 'forget — заново')
+  // Неудачу не запоминаем: следующая просьба спрашивает Google снова.
+  const dead = accountsWorld({ failing: { [geminiAt(0)]: 503 } })
+  assert.deepEqual(await dead.reader.accountList('gemini'), { ok: false, code: 'unavailable' })
+  const before = dead.calls.fetch.length
+  await dead.reader.accountList('gemini')
+  assert.equal(dead.calls.fetch.length, before + 1)
+})
+
+test('Gemini, список: потолок — ACCOUNTS_MAX страниц, дальше не ходим', async () => {
+  const many = Array.from({ length: 9 }, (_, n) => `user${n}@example.com`)
+  const w = world({ jar: { google: GOOGLE_LOGIN_COOKIES }, pages: Object.fromEntries(many.map((email, n) => [geminiAt(n), geminiPage(email)])) })
+  const got = await w.reader.accountList('gemini')
+  assert.equal(got.list.length, P.ACCOUNTS_MAX)
+  assert.equal(w.calls.fetch.length, P.ACCOUNTS_MAX)
+})
+
+test('Gemini, список: сбой на втором аккаунте — список короче, на первом или без почты — «не получилось»', async () => {
+  const second = accountsWorld({ failing: { [geminiAt(1)]: 429 } })
+  assert.deepEqual(await second.reader.accountList('gemini'), { ok: true, list: [MASKS[0]] })
+  const first = accountsWorld({ failing: { [geminiAt(0)]: 503 } })
+  assert.deepEqual(await first.reader.accountList('gemini'), { ok: false, code: 'unavailable' })
+  const silent = accountsWorld({ hang: [geminiAt(0)], pageTimeoutMs: 20 })
+  assert.deepEqual(await silent.reader.accountList('gemini'), { ok: false, code: 'unavailable' })
+  const bare = accountsWorld({ pages: { [geminiAt(0)]: GEMINI_NO_EMAIL } })
+  assert.deepEqual(await bare.reader.accountList('gemini'), { ok: false, code: 'unavailable' })
+})
+
+test('Gemini, список: у других сервисов выбора нет — отказ без единого запроса', async () => {
+  const w = world({ jar: { 'https://claude.ai|sessionKey': SESSION_KEY } })
+  for (const service of ['claude', 'chatgpt', 'grok', 'higgsfield', 'nope', undefined]) {
+    assert.deepEqual(await w.reader.accountList(service), { ok: false, code: 'unknown_service' }, String(service))
+  }
+  assert.equal(w.calls.fetch.length, 0)
+})
+
+test('Gemini, выбранный аккаунт: пакет — на почту ЭТОГО аккаунта (страница /u/N/app), cookie те же, один запрос на нажатие', async () => {
+  const w = accountsWorld({ clock: { t: NOW } })
+  const found = await w.reader.session('gemini', { account: CHOSEN })
+  assert.equal(found.ok, true)
+  const payload = JSON.parse(found.value)
+  assert.equal(payload.email, ACCOUNTS[1])
+  assert.deepEqual(intakeProblems(payload), [])
+  // Cookie — все те же, что у основного аккаунта: Google хранит вход общими cookie.
+  const main = await accountsWorld({ clock: { t: NOW } }).reader.session('gemini')
+  assert.deepEqual(payload.cookies, JSON.parse(main.value).cookies)
+  // Спрошена страница выбранного, а основная — нет (почту читаем один раз на нажатие).
+  assert.deepEqual(w.calls.fetch.map((c) => c.url), [geminiAt(1)])
+  // Вслед за сессией страница спросит почту: в памяти маска ВЫБРАННОГО, а не основного.
+  assert.equal(await w.reader.account('gemini'), MASKS[1])
+  assert.equal(w.calls.fetch.length, 1)
+})
+
+test('Gemini, выбранный аккаунт: на этом номере теперь другая почта — «аккаунты изменились» и пакета нет (чужой аккаунт хуже отказа)', async () => {
+  // Другое имя, другой домен — сверка видимой части маски отказывает; пакета на чужую почту нет.
+  for (const other of ['someone.else@example.com', 'work.scar@example.org', 'wor@example.com']) {
+    const w = accountsWorld({ pages: { [geminiAt(1)]: geminiPage(other) } })
+    assert.deepEqual(await w.reader.session('gemini', { account: CHOSEN }), { ok: false, code: 'account_changed' }, other)
+  }
+})
+
+test('Gemini, список: аккаунты с одинаковой маской показаны по-разному (иначе в списке две одинаковые строки), и выбор такого проходит сверку', async () => {
+  const twins = ['ivan.petrov@example.com', 'ivan.worker@example.com', 'john.smith1@example.com', 'john.smith2@example.com']
+  const w = world({ jar: { google: GOOGLE_LOGIN_COOKIES }, pages: Object.fromEntries(twins.map((email, n) => [geminiAt(n), geminiPage(email)])) })
+  const got = await w.reader.accountList('gemini')
+  assert.equal(got.ok, true)
+  assert.equal(new Set(got.list).size, twins.length, got.list.join(' | '))
+  got.list.forEach((mask, n) => {
+    assert.ok(P.accountOk({ index: 1, mask }), mask)
+    twins.forEach((email, other) => assert.equal(P.maskMatches(email, mask), n === other, `${mask} ~ ${email}`))
+  })
+  // Выбор третьего: пакет — на его почту; а если на этом номере теперь его «двойник», сверка отказывает.
+  const third = await w.reader.session('gemini', { account: { index: 2, mask: got.list[2] } })
+  assert.equal(JSON.parse(third.value).email, twins[2])
+  const swapped = world({ jar: { google: GOOGLE_LOGIN_COOKIES }, pages: { [geminiAt(2)]: geminiPage(twins[3]) } })
+  assert.deepEqual(await swapped.reader.session('gemini', { account: { index: 2, mask: got.list[2] } }), { ok: false, code: 'account_changed' })
+})
+
+test('Gemini, выбранный аккаунт: Google увёл со страницы выбранного — «аккаунты изменились», а сервис остаётся «вошли»', async () => {
+  const w = accountsWorld({ pages: { [geminiAt(1)]: '<html>войдите</html>' }, redirects: { [geminiAt(1)]: SIGN_IN } })
+  assert.deepEqual(await w.reader.session('gemini', { account: CHOSEN }), { ok: false, code: 'account_changed' })
+  assert.equal((await w.reader.peek('gemini')).signedIn, true)
+  // Основной аккаунт после этого читается как прежде.
+  assert.equal((await w.reader.session('gemini')).ok, true)
+})
+
+test('Gemini, выбранный аккаунт: страница не ответила или без почты — «не получилось», основной аккаунт не подставляется', async () => {
+  const breaks = [{ failing: { [geminiAt(1)]: 503 } }, { hang: [geminiAt(1)], pageTimeoutMs: 20 }, { pages: { [geminiAt(1)]: GEMINI_NO_EMAIL } }]
+  for (const broke of breaks) {
+    const w = accountsWorld(broke)
+    assert.deepEqual(await w.reader.session('gemini', { account: CHOSEN }), { ok: false, code: 'unavailable' }, JSON.stringify(broke))
+    assert.equal(w.calls.fetch.some((c) => c.url === geminiAt(0)), false, 'основной не спрошен')
+  }
+})
+
+test('Gemini, выбранный аккаунт: негодное название — отказ, а не основной аккаунт; «не выбран» — основной; у других сервисов название не читается', async () => {
+  const w = accountsWorld()
+  const bad = [{ index: 0, mask: MASKS[0] }, { index: 9, mask: MASKS[1] }, { index: 1, mask: 'work.scar@example.com' }, { index: '1', mask: MASKS[1] }, {}, 'x', 5]
+  for (const account of bad) assert.deepEqual(await w.reader.session('gemini', { account }), { ok: false, code: 'bad_account' }, JSON.stringify(account))
+  assert.equal(w.calls.fetch.length, 0)
+  for (const opts of [undefined, {}, { account: undefined }, { account: null }]) {
+    const main = accountsWorld()
+    const found = await main.reader.session('gemini', opts)
+    assert.equal(JSON.parse(found.value).email, ACCOUNTS[0], JSON.stringify(opts))
+  }
+  const claude = world({ jar: { 'https://claude.ai|sessionKey': SESSION_KEY } })
+  assert.deepEqual(await claude.reader.session('claude', { account: CHOSEN }), { ok: true, value: SESSION_KEY })
+  assert.equal(claude.calls.fetch.length, 0)
+})
+
+test('Gemini, выбранный аккаунт: аккаунты изменились — кэш списка сброшен, следующий список читается заново (вдогонку отказу нужен свежий)', async () => {
+  const w = accountsWorld()
+  assert.deepEqual((await w.reader.accountList('gemini')).list, MASKS)
+  const cached = w.calls.fetch.length
+  // На месте 1 теперь другой аккаунт (страница отвечает другой почтой): передача отказывает…
+  w.pages[geminiAt(1)] = geminiPage('someone.else@example.com')
+  assert.deepEqual(await w.reader.session('gemini', { account: CHOSEN }), { ok: false, code: 'account_changed' })
+  const afterSession = w.calls.fetch.length
+  // …и следующий список не берётся из памяти.
+  const fresh = await w.reader.accountList('gemini')
+  assert.ok(w.calls.fetch.length > afterSession, 'список прочитан заново')
+  assert.equal(fresh.list[1], P.maskEmail('someone.else@example.com'))
+  assert.ok(cached > 0)
 })

@@ -58,6 +58,10 @@
 - Переписку в Gmail, файлы Google Drive, календарь и другие сервисы Google не читает: с `google.com` оно смотрит
   только набор ваших cookie входа в Google (чтобы собрать сессию Gemini) и страницу самого Gemini `gemini.google.com`
   (чтобы узнать выбранную почту); если на ней адреса нет или она не открылась — страницу вашего профиля `myaccount.google.com`.
+- Если в браузере вошли в несколько аккаунтов Google и в заказе открыт выбор аккаунта, расширение так же открывает страницы
+  Gemini этих аккаунтов (не больше шести, по одному запросу) — только чтобы узнать их адреса. Странице заказа уходят лишь
+  скрытые адреса вроде `alex•••@gmail.com`, и только на время выбора; полные адреса не передаются и не хранятся, а выбранный
+  аккаунт расширение перед передачей проверяет по настоящему адресу само.
 - В нём нет сторонней рекламы, счётчиков и кода, который загружается из сети.
 
 По пунктам — в [PRIVACY.md](PRIVACY.md).
@@ -146,6 +150,10 @@ subscription they paid for on that account.
 - The session is passed **only when you click**, and only to your order page on astrum.shop (or to the key activation page on activate.astrum.shop, if another shop sold you the subscription as a key). The site cannot request it.
 - For Gemini the session is the set of cookies of your sign-in to Google (`google.com`): Google has no single cookie
   that by itself carries the sign-in. The extension does not read Gmail, Drive, Calendar or other Google services.
+- If you are signed in to several Google accounts and open the account choice in your order, the extension likewise opens
+  the Gemini pages of those accounts (at most six, one request each) — only to learn their addresses. The order page gets
+  only masked addresses such as `alex•••@gmail.com`, and only while you choose; full addresses are not passed or stored,
+  and the extension itself checks the chosen account against its real address before passing the session.
 - If you click the icon on Claude's identity-verification page (`portal.anthropic.com/verify`), the window offers to
   complete that verification for you — a service of the store — and a button opens the page for ordering that service
   on the store's website. The extension only looks at the tab's address (the `activeTab` permission); it does not read

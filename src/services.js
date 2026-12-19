@@ -116,6 +116,16 @@
     return found.size === 1 ? [...found][0] : null
   }
 
+  /**
+   * Страница Gemini аккаунта с номером `index` в браузере: у основного (0) — `/app`, у остальных — `/u/<N>/app` (так Gemini сам
+   * зовёт аккаунт при переключении; `/app/u/<N>` — не маршрут, отвечает 404: проверено 19.12.2026). В её HTML — почта ЭТОГО
+   * аккаунта (`WIZ_global_data.oPEP7c`, `googleEmail`). ⚠️ Номер — целое от 0 до 9: в адрес идёт только оно.
+   */
+  function googleAccountUrl(index) {
+    if (!Number.isInteger(index) || index < 0 || index > 9) return null
+    return index === 0 ? 'https://gemini.google.com/app' : 'https://gemini.google.com/u/' + index + '/app'
+  }
+
   const SERVICES = {
     claude: {
       title: 'Claude',
@@ -451,7 +461,7 @@
     return out
   }
 
-  const api = { SERVICES, ORDER, serviceOfCookie, planOf, planLabel, validEmail, googleEmail, signedInByCookies, googleExport, canCopy, PROFILE, profileOf, CLAUDE_PROFILE_COOKIES, CLAUDE_PROFILE_URL, profileCookieValue, clientPlatform, clientLanguages, uaHints }
+  const api = { SERVICES, ORDER, serviceOfCookie, planOf, planLabel, validEmail, googleEmail, googleAccountUrl, signedInByCookies, googleExport, canCopy, PROFILE, profileOf, CLAUDE_PROFILE_COOKIES, CLAUDE_PROFILE_URL, profileCookieValue, clientPlatform, clientLanguages, uaHints }
   root.AstrumServices = api
   if (typeof module !== 'undefined' && module.exports) module.exports = api
 })(typeof globalThis !== 'undefined' ? globalThis : self)

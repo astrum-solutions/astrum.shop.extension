@@ -106,6 +106,8 @@ export function mountContent({ background, origin = SITE, path = ORDER_PATH, clo
   const off = (bag) => (type, fn) => (bag[type] = (bag[type] || []).filter((x) => x !== fn))
   const emit = (bag, type, event) => (bag[type] || []).slice().forEach((fn) => fn(event))
   const attrs = {}
+  /** Кнопка передачи на странице — то, что находит `document.querySelector`: ставит `wrap(service, attrs)`, убирает `wrap(null)`. */
+  let wrapper = null
   const window = {
     location: { origin, hostname: new URL(origin).hostname, pathname: path },
     addEventListener: on(listeners.window),
@@ -113,6 +115,10 @@ export function mountContent({ background, origin = SITE, path = ORDER_PATH, clo
     postMessage: (data, targetOrigin) => posted.push({ data, targetOrigin }),
   }
   const document = {
+    querySelector: (selector) =>
+      wrapper && selector === `[data-astrum-handoff="${wrapper.service}"]`
+        ? { getAttribute: (name) => (name === 'data-astrum-handoff' ? wrapper.service : name in wrapper.attrs ? wrapper.attrs[name] : null) }
+        : null,
     addEventListener: on(listeners.document),
     removeEventListener: off(listeners.document),
     dispatchEvent: (event) => {
@@ -183,6 +189,9 @@ export function mountContent({ background, origin = SITE, path = ORDER_PATH, clo
       await settle()
     },
     marker: () => attrs['data-astrum-ext'],
+    wrap: (service, wrapperAttrs = {}) => {
+      wrapper = service ? { service, attrs: wrapperAttrs } : null
+    },
     /**
      * Подключить скрипт ещё раз. По умолчанию — в ту же область имён (манифест и подключение после установки);
      * `newWorld` — в новую, с новой связью: так браузер подключает обновлённую версию; `freshRuntime` — в ту же
@@ -213,13 +222,25 @@ export function mountContent({ background, origin = SITE, path = ORDER_PATH, clo
       emit(listeners.window, 'message', { source: window, origin, data: { astrum: 'astrum-page', type: 'hello', ...payload, order } })
     },
     rawMessage: (event) => emit(listeners.window, 'message', { source: window, origin, ...event }),
-    click: ({ trusted = true, service = 'claude', onButton = true } = {}) =>
+    /**
+     * Нажатие по кнопке передачи. `attrs` — остальные атрибуты обёртки (выбранный аккаунт: `data-astrum-account`,
+     * `data-astrum-account-mask`): как у настоящего DOM, любой другой атрибут — `null`, а не название сервиса.
+     */
+    click: ({ trusted = true, service = 'claude', onButton = true, attrs = {} } = {}) =>
       emit(listeners.document, 'click', {
         isTrusted: trusted,
         target: {
           closest: (selector) =>
-            onButton && selector === '[data-astrum-handoff]' ? { getAttribute: () => service } : null,
+            onButton && selector === '[data-astrum-handoff]'
+              ? { getAttribute: (name) => (name === 'data-astrum-handoff' ? service : name in attrs ? attrs[name] : null) }
+              : null,
         },
+      }),
+    /** Нажатие на ссылку выбора аккаунта (обёртка `data-astrum-accounts`): `onLink: false` — мимо неё. */
+    clickAccounts: ({ trusted = true, service = 'gemini', onLink = true } = {}) =>
+      emit(listeners.document, 'click', {
+        isTrusted: trusted,
+        target: { closest: (selector) => (onLink && selector === '[data-astrum-accounts]' ? { getAttribute: (name) => (name === 'data-astrum-accounts' ? service : null) } : null) },
       }),
     /**
      * Нажатие на кнопку подтверждения входа Google: её атрибуты — `attrs` (по умолчанию задание целиком и верное),
@@ -245,7 +266,10 @@ export function mountContent({ background, origin = SITE, path = ORDER_PATH, clo
     /** Курсор подошёл к элементу: `onButton` — внутри обёртки кнопки передачи сервиса `service`. */
     hover: ({ service = 'claude', onButton = true } = {}) =>
       emit(listeners.document, 'pointerover', {
-        target: { closest: (selector) => (onButton && selector === '[data-astrum-handoff]' ? { getAttribute: () => service } : null) },
+        target: {
+          closest: (selector) =>
+            onButton && selector === '[data-astrum-handoff]' ? { getAttribute: (name) => (name === 'data-astrum-handoff' ? service : null) } : null,
+        },
       }),
     fromExtension: (message, sender = { id: EXT_ID }) =>
       new Promise((resolve) => {

@@ -570,3 +570,138 @@ test('подтверждение входа — этап заказа «confirm�
   assert.equal(heard.stage, 'confirm')
   assert.equal(heard.wants, 'gemini')
 })
+
+// ───── Выбор аккаунта Google (Gemini): название выбранного аккаунта ─────
+
+test('выбор аккаунта: название — номер и маска почты; основной аккаунт (номер 0) — это «ничего не выбрано»', () => {
+  const mask = 'work•••@example.com'
+  assert.deepEqual(P.accountOk({ index: 1, mask }), { index: 1, mask })
+  assert.deepEqual(P.accountOk({ index: P.ACCOUNTS_MAX - 1, mask }), { index: P.ACCOUNTS_MAX - 1, mask })
+  // Лишние поля дальше не идут: только номер и маска (полный адрес странице нечем назвать, а чужое поле — лишний канал).
+  assert.deepEqual(P.accountOk({ index: 2, mask, email: 'work.scar@example.com' }), { index: 2, mask })
+  const bad = [
+    null, undefined, 'work', 7, [],
+    { index: 0, mask },
+    { index: P.ACCOUNTS_MAX, mask },
+    { index: -1, mask },
+    { index: 1.5, mask },
+    { index: '1', mask },
+    { index: NaN, mask },
+    { index: Infinity, mask },
+    { index: 1 },
+    { index: 1, mask: '' },
+    { index: 1, mask: 5 },
+    { index: 1, mask: 'work.scar@example.com' },
+    { index: 1, mask: 'work•••@example.com extra' },
+    { index: 1, mask: 'wo@rk•••@example.com' },
+    { index: 1, mask: 'workwork1•••@example.com' },
+    { index: 1, mask: '•••@example.com' },
+    { index: 1, mask: 'work•••@' },
+  ]
+  for (const value of bad) assert.equal(P.accountOk(value), null, JSON.stringify(value))
+})
+
+test('выбор аккаунта: любая маска, какую делает maskEmail, проходит — иначе у кого-то выбор молча не работал бы', () => {
+  const emails = ['a@example.com', 'ab@example.com', 'work.scar@example.com', 'very.long.local.part+tag@example.org', 'x'.repeat(64) + '@example.com', 'u1@' + 'd'.repeat(60) + '.example.com', 'тест@пример.рф', 'a+b@example.com', 'Alexander@example.com']
+  for (const email of emails) {
+    const mask = P.maskEmail(email)
+    assert.ok(P.accountOk({ index: 1, mask }), email + ' → ' + mask)
+  }
+})
+
+test('выбор аккаунта: что выбрал покупатель, читается с обёртки кнопки; негодное — null (отказ), а не основной аккаунт', () => {
+  const el = (attrs) => ({ getAttribute: (name) => (name in attrs ? attrs[name] : null) })
+  const mask = 'work•••@example.com'
+  assert.equal(P.accountChoiceOf(el({})), undefined)
+  assert.equal(P.accountChoiceOf(null), undefined)
+  assert.equal(P.accountChoiceOf({}), undefined)
+  assert.deepEqual(P.accountChoiceOf(el({ [P.ACCOUNT_ATTR]: '2', [P.ACCOUNT_MASK_ATTR]: mask })), { index: 2, mask })
+  // Атрибуты есть, но негодные, — человек просил ДРУГОЙ аккаунт: молча отдать основной нельзя.
+  const bad = [
+    { [P.ACCOUNT_ATTR]: '1' },
+    { [P.ACCOUNT_MASK_ATTR]: mask },
+    { [P.ACCOUNT_ATTR]: '0', [P.ACCOUNT_MASK_ATTR]: mask },
+    { [P.ACCOUNT_ATTR]: 'x', [P.ACCOUNT_MASK_ATTR]: mask },
+    { [P.ACCOUNT_ATTR]: '1.5', [P.ACCOUNT_MASK_ATTR]: mask },
+    { [P.ACCOUNT_ATTR]: '', [P.ACCOUNT_MASK_ATTR]: mask },
+    { [P.ACCOUNT_ATTR]: '99', [P.ACCOUNT_MASK_ATTR]: mask },
+    { [P.ACCOUNT_ATTR]: '1', [P.ACCOUNT_MASK_ATTR]: 'work.scar@example.com' },
+  ]
+  for (const attrs of bad) assert.equal(P.accountChoiceOf(el(attrs)), null, JSON.stringify(attrs))
+})
+
+test('выбор аккаунта: имена атрибутов — те, что ставит страница (зеркало: protocol.js ↔ мост страницы заказа)', () => {
+  assert.equal(P.ACCOUNT_ATTR, 'data-astrum-account')
+  assert.equal(P.ACCOUNT_MASK_ATTR, 'data-astrum-account-mask')
+})
+
+test('выбор аккаунта — только у Gemini', () => {
+  assert.equal(P.wantsAccounts('gemini'), true)
+  for (const service of ['claude', 'chatgpt', 'grok', 'higgsfield', 'gmail', '', null, undefined]) assert.equal(P.wantsAccounts(service), false)
+})
+
+test('маски почт одного списка попарно различимы: у совпавших добавляется конец имени, у несовпавших маска обычная', () => {
+  // Обычные маски разные — ничего не добавляем.
+  assert.deepEqual(P.maskDistinct(['alexander@example.com', 'work.scar@example.com', 'third@example.org']), ['alex•••@example.com', 'work•••@example.com', 'th•••@example.org'])
+  // Совпали (начало имени и адрес) — расходятся концом имени, по символу, пока не разойдутся.
+  assert.deepEqual(P.maskDistinct(['ivan.petrov@example.com', 'ivan.worker@example.com']), ['ivan•••v@example.com', 'ivan•••r@example.com'])
+  assert.deepEqual(P.maskDistinct(['work.scar@example.com', 'work.other@example.com']), ['work•••ar@example.com', 'work•••er@example.com'])
+  assert.deepEqual(P.maskDistinct(['john.smith1@example.com', 'john.smith2@example.com', 'zed@example.com']), ['john•••1@example.com', 'john•••2@example.com', 'z•••@example.com'])
+  // Один и тот же человек — один и тот же адрес в списке не бывает (читатель убирает повторы), но маска у одиночки обычная.
+  assert.deepEqual(P.maskDistinct(['solo@example.com']), [P.maskEmail('solo@example.com')])
+  assert.deepEqual(P.maskDistinct([]), [])
+  // Свойство: для любого набора разных адресов маски разные, проходят `accountOk` и подходят именно своему адресу.
+  const sets = [
+    ['a@example.com', 'ab@example.com', 'abc@example.com', 'abcd@example.com', 'abcde@example.com', 'abcdef@example.com'],
+    ['john.a.smith@example.com', 'john.b.smith@example.com', 'john.c.smith@example.com'],
+    ['name+one@example.com', 'name+two@example.com', 'name+three@example.com'],
+    ['ab@example.com', 'ac@example.com'],
+  ]
+  for (const emails of sets) {
+    const masks = P.maskDistinct(emails)
+    assert.equal(new Set(masks).size, emails.length, masks.join(' | '))
+    masks.forEach((mask, n) => {
+      assert.ok(P.accountOk({ index: 1, mask }), mask)
+      emails.forEach((email, other) => {
+        if (n === other) assert.equal(P.maskMatches(email, mask), true, `${mask} ~ ${email}`)
+      })
+    })
+  }
+})
+
+test('сверка с маской: адрес тот же, имя начинается и кончается, как показано; чужое имя, чужой адрес и наложение — нет', () => {
+  assert.equal(P.maskMatches('work.scar@example.com', 'work•••@example.com'), true)
+  assert.equal(P.maskMatches('work.scar@example.com', 'work•••ar@example.com'), true)
+  assert.equal(P.maskMatches('Work.Scar@example.com', 'work•••ar@example.com'), true, 'регистр не различает')
+  assert.equal(P.maskMatches('work.scar@example.com', 'work•••er@example.com'), false, 'другой конец имени')
+  assert.equal(P.maskMatches('work.scar@example.com', 'wor•••@example.com'), true, 'начало короче — тоже начало')
+  assert.equal(P.maskMatches('someone@example.com', 'work•••@example.com'), false)
+  assert.equal(P.maskMatches('work.scar@example.org', 'work•••@example.com'), false)
+  assert.equal(P.maskMatches('abc@example.com', 'ab•••bc@example.com'), false, 'начало и конец не налезают друг на друга')
+  assert.equal(P.maskMatches('abcd@example.com', 'ab•••cd@example.com'), true)
+  for (const bad of [null, undefined, 5, '', 'noat', 'a@b@c', '@example.com']) {
+    assert.equal(P.maskMatches(bad, 'work•••@example.com'), false, 'почта: ' + String(bad))
+  }
+  for (const bad of [null, undefined, 5, '', 'work.scar@example.com', 'noat', '•••@example.com', 'work•••@']) {
+    assert.equal(P.maskMatches('work.scar@example.com', bad), false, 'маска: ' + String(bad))
+  }
+})
+
+test('выбор аккаунта: ссылку на список аккаунтов нажимает человек — не скрипт страницы, не мимо обёртки, не у другого сервиса', () => {
+  const click = ({ trusted = true, wrapper = 'gemini' } = {}) => ({
+    isTrusted: trusted,
+    target: { closest: (selector) => (wrapper !== null && selector === '[' + P.ACCOUNTS_ATTR + ']' ? { getAttribute: () => wrapper } : null) },
+  })
+  assert.equal(P.accountsTarget(click()), 'gemini')
+  assert.equal(P.accountsTarget(click({ trusted: false })), null)
+  assert.equal(P.accountsTarget({ ...click(), isTrusted: undefined }), null)
+  assert.equal(P.accountsTarget(click({ wrapper: null })), null)
+  for (const other of ['claude', 'chatgpt', 'nope', '']) assert.equal(P.accountsTarget(click({ wrapper: other })), null, other)
+  assert.equal(P.accountsTarget(null), null)
+  assert.equal(P.accountsTarget({ isTrusted: true }), null)
+  assert.equal(P.accountsTarget({ isTrusted: true, target: {} }), null)
+})
+
+test('выбор аккаунта: имя атрибута ссылки на список — то, что ставит страница (зеркало: protocol.js ↔ мост страницы заказа)', () => {
+  assert.equal(P.ACCOUNTS_ATTR, 'data-astrum-accounts')
+})

@@ -119,16 +119,36 @@
     return P.mayHandoff(service, now.wants, now.stage)
   }
 
+  /**
+   * Аккаунт, который покупатель выбрал в обёртке кнопки передачи этого сервиса (`protocol.accountChoiceOf`): `undefined` —
+   * ничего не выбрано (основной), `{ index, mask }` — выбран другой, `null` — атрибуты негодные. Смотрим в момент передачи: и по
+   * нажатию на странице, и по «Передать сессию» в окне расширения (там нажатия на странице нет).
+   */
+  function chosenAccount(service, clicked) {
+    if (!P.wantsAccounts(service)) return undefined
+    // По нажатию — обёртка, в которую попал человек; по просьбе окна расширения нажатия на странице нет — ищем обёртку сервиса.
+    const el = clicked || document.querySelector('[' + P.HANDOFF_ATTR + '="' + service + '"]')
+    return P.accountChoiceOf(el)
+  }
+
   /** Передать: `{ ok: true }` или `{ ok: false, code }` — код окну расширения (странице отказ уходит сообщением). */
-  async function handoff(service) {
+  async function handoff(service, clicked) {
     // Сразу — «беру»: страница знает, что нажатие услышано и сессия читается. Без этого слова она ждала бы вслепую
     // до двенадцати секунд — и когда читаем долго (ChatGPT), и когда нажатие не услышал никто (расширение обновили
     // при открытой странице): кнопка вставала и не двигалась.
     post({ type: 'taking', service })
-    const answer = await ask({ type: 'session', service, profile: current().profile === true })
+    // ⚠️ Негодное название аккаунта — отказ, а не основной аккаунт (`bad_account`).
+    const account = chosenAccount(service, clicked)
+    if (account === null) {
+      post({ type: 'fail', service, code: 'bad_account' })
+      return { ok: false, code: 'bad_account' }
+    }
+    const answer = await ask({ type: 'session', service, profile: current().profile === true, ...(account ? { account } : {}) })
     if (!answer || !answer.ok) {
       const code = (answer && answer.code) || 'unavailable'
       post({ type: 'fail', service, code })
+      // Аккаунты в браузере изменились: свежий список — вдогонку (нажатие было настоящим), и человек сразу выбирает заново.
+      if (code === 'account_changed') void sendAccounts(service)
       return { ok: false, code }
     }
     // Пока читали сессию (у ChatGPT это запрос к его сайту), заказ ушёл с экрана — класть её уже некуда.
@@ -243,6 +263,20 @@
     void ask({ type: 'warm', service })
   }
 
+  /**
+   * Человек нажал ссылку «Другой аккаунт Google» (настоящее нажатие внутри обёртки `data-astrum-accounts`): читаем список вошедших
+   * аккаунтов и кладём странице их маски. Только пока заказ на странице ждёт сессию этого сервиса. Нет ответа — `list: null`.
+   * ⚠️ Просьбы сообщением страницы здесь нет и быть не должно: список адресов отдаётся только по нажатию человека.
+   */
+  async function sendAccounts(rawService) {
+    const service = P.serviceOrNull(rawService)
+    if (!service || !P.wantsAccounts(service) || !waitsFor(service)) return
+    const answer = await ask({ type: 'accounts', service })
+    if (!waitsFor(service)) return
+    const list = answer && answer.ok === true && Array.isArray(answer.list) ? answer.list.filter((mask) => typeof mask === 'string').slice(0, P.ACCOUNTS_MAX) : null
+    post({ type: 'accounts', service, list })
+  }
+
   function onPageMessage(event) {
     if (event.source !== window || event.origin !== window.location.origin) return
     const data = event.data
@@ -258,7 +292,8 @@
     // Сразу — «я здесь»: чтобы понять, что расширение стоит, странице не нужно ждать сеть. Следом — вошли ли в сервис.
     // `heard` — принят ли рассказ о заказе: «нет» значит, что эту страницу расширение заказом не считает (версии
     // страницы и расширения разошлись), и кнопка передачи здесь не сработает — страница уйдёт на прежние шаги.
-    post({ type: 'here', version, heard: Boolean(told.wants) })
+    // `accounts: true` — расширение умеет называть вошедшие в браузер аккаунты Google (выбор аккаунта): страница без этого слова не ждёт список.
+    post({ type: 'here', version, heard: Boolean(told.wants), accounts: true })
     void sendState()
   }
 
@@ -272,13 +307,24 @@
       void confirmStart(asked.service, asked.task)
       return
     }
+    // Ссылка выбора аккаунта: «ждёт ли заказ сессию» решает сама отправка списка (она же зовётся вдогонку отказу).
+    const listFor = P.accountsTarget(event)
+    if (listFor) {
+      if (!alive()) {
+        retire()
+        return
+      }
+      void sendAccounts(listFor)
+      return
+    }
     const service = P.handoffTarget(event)
     if (!service || !waitsFor(service)) return
     if (!alive()) {
       retire()
       return
     }
-    void handoff(service)
+    const wrapper = event.target && typeof event.target.closest === 'function' ? event.target.closest('[' + P.HANDOFF_ATTR + ']') : null
+    void handoff(service, wrapper)
   }
 
   window.addEventListener('message', onPageMessage)

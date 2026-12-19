@@ -41,6 +41,10 @@
     const known = new Map()
     /** service → обещание «что известно об аккаунте»: два окна подряд не шлют два запроса. */
     const reading = new Map()
+    /** service → { at, list } — маски почты вошедших аккаунтов в порядке браузера (только Gemini); полных адресов не держим. */
+    const accountLists = new Map()
+    /** service → обещание «читаем список аккаунтов»: два вопроса подряд не шлют два набора запросов к Google. */
+    const listing = new Map()
 
     const fresh = (entry) => Boolean(entry) && now() - entry.at < ACCOUNT_TTL_MS
 
@@ -98,6 +102,70 @@
         if (email) return { email }
       }
       return { email: null }
+    }
+
+    /**
+     * Почта аккаунта с номером `index` в браузере — страницей Gemini именно этого аккаунта (`/u/<N>/app`, у основного — `/app`).
+     * `{ email }` — прочитали, `{ email: null }` — страница ответила, почты на ней нет, `{ login: true }` — Google увёл на вход,
+     * `null` — не ответила. Каждый адрес — один запрос, запасных нет: этот путь только по просьбе человека.
+     */
+    async function readAccountEmail(spec, index) {
+      const url = S.googleAccountUrl(index)
+      if (!url) return null
+      const page = await fetchPage(url)
+      if (!page) return null
+      if (page.login) return { login: true }
+      return { email: typeof spec.account.read === 'function' ? spec.account.read(page.text) : null }
+    }
+
+    /**
+     * Вошедшие в браузере аккаунты Google (Gemini): `{ ok: true, list }` — маски почты в порядке браузера (первая — основной
+     * аккаунт), иначе `{ ok: false, code }`. Читаем страницы Gemini по одной: `/app`, `/u/1/app`, … — пока очередная даёт ещё
+     * не виденную почту (Google на несуществующий номер отвечает основным аккаунтом или страницей выбора — это конец списка).
+     * Только по просьбе страницы заказа (человек открыл выбор аккаунта), не чаще раза в минуту; не больше `ACCOUNTS_MAX`.
+     * ⚠️ Сбой на любом шаге после первого — список короче, а не отказ: первый аккаунт уже известен, а выбирать из того, что
+     * прочли, лучше, чем остаться без выбора. Полные адреса не запоминаем — только маски.
+     */
+    async function accountList(service) {
+      if (!P.wantsAccounts(service)) return { ok: false, code: 'unknown_service' }
+      const spec = S.SERVICES[service]
+      if (!spec || !spec.account || spec.account.type !== 'account-page') return { ok: false, code: 'unknown_service' }
+      const cached = accountLists.get(service)
+      if (cached && fresh(cached)) return { ok: true, list: cached.list.slice() }
+      if (listing.has(service)) return listing.get(service)
+      const work = (async () => {
+        // Cookie входа — локально, без сети: нет их — Google не спрашиваем вовсе (выбирать не из чего).
+        const session = await readSession(service)
+        if (session.state !== 'in') return { ok: false, code: session.state === 'out' ? 'signed_out' : 'unavailable' }
+        const seen = new Set()
+        const list = []
+        for (let index = 0; index < P.ACCOUNTS_MAX; index++) {
+          const read = await readAccountEmail(spec, index)
+          if (!read) break
+          if (read.login) {
+            if (index === 0) {
+              markSignedOut(service)
+              return { ok: false, code: 'signed_out' }
+            }
+            break
+          }
+          const email = read.email
+          if (!email || seen.has(email.toLowerCase())) break
+          seen.add(email.toLowerCase())
+          list.push(email)
+        }
+        if (!list.length) return { ok: false, code: 'unavailable' }
+        // Полные адреса живут только до этой строки: в память и наружу идут маски, попарно различимые (`maskDistinct`).
+        const masks = P.maskDistinct(list)
+        accountLists.set(service, { at: now(), list: masks })
+        return { ok: true, list: masks.slice() }
+      })()
+      listing.set(service, work)
+      try {
+        return await work
+      } finally {
+        listing.delete(service)
+      }
     }
 
     /**
@@ -332,7 +400,28 @@
       const spec = S.SERVICES[service]
       if (spec && spec.session.type === 'cookies-all') {
         let email = null
-        if (spec.account && spec.account.type === 'account-page') {
+        // ⚠️⚠️ Выбран другой аккаунт (`opts.account`, Gemini): cookie те же (вход общий), а почту читаем у ЭТОГО аккаунта и сверяем
+        // с маской, которую видела страница: список и нажатие могли разойтись (вышли из аккаунта, добавили другой) — тогда отказ
+        // `account_changed`, а не пакет на чужую почту. Пакет — от НЕЁ, не от основного.
+        const asked = P.wantsAccounts(service) && opts && opts.account !== undefined && opts.account !== null
+        const chosen = asked ? P.accountOk(opts.account) : null
+        // ⚠️ Название есть, а негодное — отказ: молча отдать основной аккаунт вместо выбранного хуже, чем не отдать ничего.
+        if (asked && !chosen) return { ok: false, code: 'bad_account' }
+        if (chosen && spec.account && spec.account.type === 'account-page') {
+          const read = await readAccountEmail(spec, chosen.index)
+          if (!read) return { ok: false, code: 'unavailable' }
+          // ⚠️ Google увёл со страницы ВЫБРАННОГО аккаунта — его в браузере уже нет (вышли из него, пока страница ждала нажатия).
+          // Это не «вход не действует»: основной аккаунт на месте, и сервис вышедшим не помечаем.
+          // ⚠️ Список в памяти уже неверен (аккаунты изменились): сбрасываем, иначе свежий список вдогонку взял бы старый.
+          const changed = () => {
+            accountLists.delete(service)
+            return { ok: false, code: 'account_changed' }
+          }
+          if (read.login) return changed()
+          if (!read.email) return { ok: false, code: 'unavailable' }
+          if (!P.maskMatches(read.email, chosen.mask)) return changed()
+          email = read.email
+        } else if (spec.account && spec.account.type === 'account-page') {
           const read = await readPageEmail(spec)
           // Google увёл на страницу входа — вход не действует: окно предложит «Войти», а не «попробуйте ещё раз».
           if (read.login) {
@@ -414,13 +503,15 @@
       if (service) {
         accounts.delete(service)
         known.delete(service)
+        accountLists.delete(service)
       } else {
         accounts.clear()
         known.clear()
+        accountLists.clear()
       }
     }
 
-    return { status, peek, account, session, warm, forget }
+    return { status, peek, account, accountList, session, warm, forget }
   }
 
   const api = { createReader, ACCOUNT_TTL_MS }

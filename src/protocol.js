@@ -53,6 +53,30 @@
   /** Сервисы, у которых бывает «подтвердите вход» в окне Google. */
   const CONFIRM_SERVICES = ['gemini']
 
+  /**
+   * Выбор аккаунта Google (Gemini, 1.5.0): в браузере вошли в несколько аккаунтов, а расширение берёт cookie всех (Google
+   * хранит вход общими cookie) и называет почтой основной. Список вошедших аккаунтов расширение читает по НАСТОЯЩЕМУ нажатию на
+   * ссылку внутри обёртки `data-astrum-accounts="gemini"` (`accountsTarget`) и кладёт в страницу сообщением `accounts` — только
+   * маски почты. ⚠️ Просить список сообщением страница не может и не должна уметь: адреса всех аккаунтов браузера (в том числе
+   * рабочих) любой скрипт на странице (метрика, чужой код) получал бы без единого нажатия — тот же принцип, что у сессии.
+   * Выбранный называется в обёртке кнопки передачи: `data-astrum-account="<номер>"` и `data-astrum-account-mask="<маска>"`.
+   * Номер — место аккаунта в списке (у основного его нет: основной — когда атрибутов нет).
+   * ⚠️ Почту выбранного аккаунта расширение перечитывает САМО и сверяет с маской, которую видела страница, — аккаунты
+   * могли смениться между списком и нажатием, а чужой аккаунт в пакете хуже отказа.
+   */
+  const ACCOUNTS_ATTR = 'data-astrum-accounts'
+  const ACCOUNT_ATTR = 'data-astrum-account'
+  const ACCOUNT_MASK_ATTR = 'data-astrum-account-mask'
+  /** Сколько аккаунтов читаем и предлагаем: больше шести в браузере не бывает у покупателей, а каждый — запрос к Google. */
+  const ACCOUNTS_MAX = 6
+  /** Сервисы, у которых аккаунт можно выбрать. */
+  const ACCOUNT_SERVICES = ['gemini']
+  /**
+   * Маска почты: начало имени, «•••», при нужде — конец имени, адрес (`work•••@gmail.com`, у двойников — `work•••ar@gmail.com`).
+   * Её делают `maskEmail` и `maskDistinct`, а проверяет `accountOk`; сверяет с настоящей почтой `maskMatches`.
+   */
+  const MASK_RE = /^([^\s@•]{1,8})•••([^\s@•]{0,64})@([^\s@•]{1,253})$/
+
   const SERVICE_IDS = ['claude', 'chatgpt', 'grok', 'higgsfield', 'gemini']
 
   /**
@@ -130,6 +154,68 @@
    */
   function mayHandoff(service, wants, stage) {
     return serviceOrNull(service) !== null && service === wants && stage === 'need'
+  }
+
+  /** Аккаунт у этого сервиса выбирают (Gemini). */
+  function wantsAccounts(service) {
+    return ACCOUNT_SERVICES.includes(service)
+  }
+
+  /**
+   * Выбранный аккаунт — как его называют: `{ index, mask }` (номер 1…`ACCOUNTS_MAX - 1`, маска почты). Не тот вид — `null`.
+   * ⚠️ Основной аккаунт — это «ничего не выбрано»: номер 0 сюда не приходит.
+   */
+  function accountOk(value) {
+    if (!value || typeof value !== 'object') return null
+    const index = value.index
+    if (!Number.isInteger(index) || index < 1 || index >= ACCOUNTS_MAX) return null
+    if (typeof value.mask !== 'string' || !MASK_RE.test(value.mask)) return null
+    return { index, mask: value.mask }
+  }
+
+  /**
+   * Подходит ли настоящая почта под маску, которую видел покупатель: адрес тот же, имя начинается и кончается так, как
+   * показано (без наложения начала на конец). Так сверяем выбранный аккаунт при нажатии: страница называет маску, а почту
+   * расширение читает само. ⚠️ Это сверка с тем, ЧТО ВИДЕЛ человек: аккаунт, у которого видимая часть та же, неотличим.
+   * Поэтому список показывает такие аккаунты по-разному (`maskDistinct`).
+   */
+  function maskMatches(email, mask) {
+    if (typeof email !== 'string' || typeof mask !== 'string') return false
+    const m = MASK_RE.exec(mask)
+    const at = email.indexOf('@')
+    if (!m || at <= 0 || email.indexOf('@', at + 1) !== -1) return false
+    const local = email.slice(0, at).toLowerCase()
+    const head = m[1].toLowerCase()
+    const tail = m[2].toLowerCase()
+    return email.slice(at + 1).toLowerCase() === m[3].toLowerCase() && local.length >= head.length + tail.length && local.startsWith(head) && local.endsWith(tail)
+  }
+
+  /**
+   * Что выбрал покупатель в обёртке кнопки передачи: `undefined` — ничего (основной аккаунт), `{ index, mask }` — выбран
+   * другой, `null` — атрибуты есть, но негодные. ⚠️ Негодное — не «основной»: человек просил другой аккаунт, и молча отдать
+   * ему основной нельзя — вызывающий отказывает (`bad_account`).
+   */
+  function accountChoiceOf(el) {
+    if (!el || typeof el.getAttribute !== 'function') return undefined
+    const index = el.getAttribute(ACCOUNT_ATTR)
+    const mask = el.getAttribute(ACCOUNT_MASK_ATTR)
+    if (index === null && mask === null) return undefined
+    if (index === null || mask === null || !/^[0-9]{1,2}$/.test(index)) return null
+    return accountOk({ index: Number(index), mask })
+  }
+
+  /**
+   * Сервис, у которого человек этим нажатием попросил список аккаунтов (ссылка «Другой аккаунт Google» внутри обёртки
+   * `data-astrum-accounts`), или `null`. ⚠️⚠️ `isTrusted`, как у `handoffTarget`: событие, созданное скриптом страницы, подделать
+   * нельзя, а список адресов — не для скриптов.
+   */
+  function accountsTarget(event) {
+    if (!event || event.isTrusted !== true) return null
+    const target = event.target
+    const el = target && typeof target.closest === 'function' ? target.closest('[' + ACCOUNTS_ATTR + ']') : null
+    if (!el) return null
+    const service = serviceOrNull(el.getAttribute(ACCOUNTS_ATTR))
+    return service && wantsAccounts(service) ? service : null
   }
 
   // ───── Подтверждение входа Google ─────
@@ -435,6 +521,43 @@
     return local.slice(0, keep) + '•••' + email.slice(at)
   }
 
+  /**
+   * Маски почт одного списка, попарно различимые: обычная маска (`maskEmail`), а у тех, у кого она совпала, — ещё и конец имени,
+   * по символу за круг, пока не разойдутся (`ivan.petrov` и `ivan.worker` на одном домене иначе стали бы двумя одинаковыми строками).
+   * ⚠️ Покупатель различает аккаунты ТОЛЬКО по этой подписи: две одинаковые строки — это выбор наугад.
+   */
+  function maskDistinct(emails) {
+    const parts = emails.map((email) => {
+      const at = typeof email === 'string' ? email.indexOf('@') : -1
+      return at > 0 ? { local: email.slice(0, at), rest: email.slice(at) } : null
+    })
+    const keep = parts.map((part) => (part ? Math.max(1, Math.min(4, Math.floor(part.local.length / 2))) : 0))
+    const tail = parts.map(() => 0)
+    const build = (i) => {
+      const part = parts[i]
+      return part ? part.local.slice(0, keep[i]) + '•••' + (tail[i] ? part.local.slice(-tail[i]) : '') + part.rest : null
+    }
+    for (let round = 0; round <= 64; round++) {
+      const masks = parts.map((_, i) => build(i))
+      const groups = new Map()
+      masks.forEach((mask, i) => {
+        if (mask !== null) groups.set(mask, [...(groups.get(mask) || []), i])
+      })
+      let grew = false
+      for (const members of groups.values()) {
+        if (members.length < 2) continue
+        for (const i of members) {
+          if (keep[i] + tail[i] < parts[i].local.length) {
+            tail[i] += 1
+            grew = true
+          }
+        }
+      }
+      if (!grew) return masks
+    }
+    return parts.map((_, i) => build(i))
+  }
+
   /** Значение по пути в разобранном JSON: `['user', 'email']`. */
   function dig(value, path) {
     let cur = value
@@ -460,6 +583,16 @@
     CONFIRM_ATTR,
     CONFIRM_EVENT,
     CONFIRM_SERVICES,
+    ACCOUNTS_ATTR,
+    ACCOUNT_ATTR,
+    ACCOUNT_MASK_ATTR,
+    ACCOUNTS_MAX,
+    wantsAccounts,
+    accountOk,
+    accountsTarget,
+    maskMatches,
+    maskDistinct,
+    accountChoiceOf,
     mayConfirm,
     confirmBackOf,
     confirmTaskOf,

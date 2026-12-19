@@ -68,7 +68,14 @@
         // ⚠️⚠️ Сведения о браузере (`profile`; Claude, ChatGPT, Grok, Higgsfield — `protocol.wantsProfile`) — лишь скрипту страницы и лишь если
         // страница о них попросила (`protocol.heard`: `profile`); своему окну — никогда: «Скопировать» кладёт в буфер одну сессию.
         const wantsProfile = who === 'page' && P.wantsProfile(message.profile, service)
-        const answer = await reader.session(service, { profile: wantsProfile })
+        // ⚠️⚠️ Аккаунт, который выбрал покупатель (Gemini, `protocol.accountOk`): только странице заказа. Назван, но негодный — отказ, а не
+        // основной аккаунт: человек просил другой, и молча передать ему основной нельзя.
+        let account
+        if (who === 'page' && P.wantsAccounts(service) && message.account !== undefined && message.account !== null) {
+          account = P.accountOk(message.account)
+          if (!account) return { ok: false, code: 'bad_account' }
+        }
+        const answer = await reader.session(service, { profile: wantsProfile, ...(account ? { account } : {}) })
         if (who === 'page' && tabOf(sender) !== null) {
           if (answer && answer.ok) released.set(tabOf(sender), { service, at: now() })
           else released.delete(tabOf(sender))
@@ -78,6 +85,16 @@
           return rest
         }
         return answer
+      }
+
+      // Список вошедших аккаунтов (маски почты) — странице заказа, которая ждёт сессию этого сервиса (проверяет скрипт страницы), по её
+      // просьбе: человек открыл выбор аккаунта. Своему окну список не нужен. ⚠️ Только маски: полные адреса страница не получает.
+      if (message.type === 'accounts') {
+        const service = P.serviceOrNull(message.service)
+        if (who !== 'page' || !service || !P.wantsAccounts(service) || tabOf(sender) === null || !onOrderPage(sender)) {
+          return { ok: false, code: 'unavailable' }
+        }
+        return reader.accountList(service)
       }
 
       // Курсор подошёл к кнопке передачи — будим фон и связь с сервисом заранее. В ответе — ничего, кроме «принято».

@@ -127,11 +127,11 @@ test('нажатие услышано — странице сразу «беру
 test('«я здесь» говорит, принят ли рассказ о заказе', async () => {
   const order = mountContent({ background: signedIn })
   order.hello({ wants: 'claude', stage: 'need' })
-  assert.deepEqual(plain(ofType(order, 'here').at(-1).data), { astrum: 'astrum-ext', type: 'here', version: VERSION, heard: true })
+  assert.deepEqual(plain(ofType(order, 'here').at(-1).data), { astrum: 'astrum-ext', type: 'here', version: VERSION, heard: true, accounts: true })
   // Страница считает себя заказом, а расширение — нет (версии разошлись, адрес не тот): живо, но передавать не будет.
   const other = mountContent({ background: signedIn, path: '/checkout' })
   other.hello({ wants: 'claude', stage: 'need' })
-  assert.deepEqual(plain(ofType(other, 'here').at(-1).data), { astrum: 'astrum-ext', type: 'here', version: VERSION, heard: false })
+  assert.deepEqual(plain(ofType(other, 'here').at(-1).data), { astrum: 'astrum-ext', type: 'here', version: VERSION, heard: false, accounts: true })
   const stranger = mountContent({ background: signedIn })
   stranger.hello({ wants: 'claude', stage: 'need', order: { id: '5bcc256c-3e9f-5002-aec0-7a79364fba47' } })
   assert.equal(ofType(stranger, 'here').at(-1).data.heard, false)
@@ -754,4 +754,185 @@ test('подтверждение входа: то же нажатие дважд
   assert.equal(page.sent.filter((m) => m.type === 'confirm').length, 2, 'фону уходят оба: он решает, что поднять')
   assert.equal(page.intervals().length, 1, 'опрос один')
   assert.equal(ofType(page, 'confirming').length, 1)
+})
+
+// ───── Выбор аккаунта Google (Gemini) ─────
+// Страница просит список вошедших аккаунтов и называет выбранный в обёртке кнопки передачи: `data-astrum-account` (номер) и
+// `data-astrum-account-mask` (маска). Скрипт страницы ничего не придумывает: список — от фона, название — к фону как есть.
+
+const PICK_MASKS = ['alex•••@example.com', 'work•••@example.com']
+const PICK_VALUE = JSON.stringify({ format: 'google-cookie-export/v1', cookies: [{ name: 'SID', value: 'x'.repeat(20) }] })
+const pickBackground = (accounts = { ok: true, list: PICK_MASKS }) => (message) => {
+  if (message.type === 'accounts') return accounts
+  if (message.type === 'session') return { ok: true, value: PICK_VALUE }
+  if (message.type === 'account') return { account: 'work•••@example.com' }
+  return null
+}
+/** Человек нажал ссылку «Другой аккаунт Google»: настоящее нажатие внутри обёртки `data-astrum-accounts`. */
+const askAccounts = async (page, over = {}) => {
+  page.clickAccounts(over)
+  await settle()
+}
+const WORK = { 'data-astrum-account': '1', 'data-astrum-account-mask': 'work•••@example.com' }
+const sessionAsks = (page) => plain(page.sent.filter((m) => m.type === 'session'))
+
+test('выбор аккаунта: настоящее нажатие на ссылку — скрипт спрашивает фон и отвечает странице только тем, что отдал фон', async () => {
+  const page = mountContent({ background: pickBackground() })
+  page.hello({ wants: 'gemini', stage: 'need' })
+  await settle()
+  await askAccounts(page)
+  assert.deepEqual(plain(page.sent.filter((m) => m.type === 'accounts')), [{ type: 'accounts', service: 'gemini' }])
+  assert.deepEqual(plain(ofType(page, 'accounts').map((p) => p.data)), [{ astrum: 'astrum-ext', type: 'accounts', service: 'gemini', list: PICK_MASKS }])
+  // Фон не прочитал список (отказ, пусто, мусор) — странице `null`: она позовёт запасной путь, а не будет ждать.
+  for (const answer of [{ ok: false, code: 'unavailable' }, null, { ok: true }, { ok: true, list: 'x' }]) {
+    const broken = mountContent({ background: pickBackground(answer) })
+    broken.hello({ wants: 'gemini', stage: 'need' })
+    await settle()
+    await askAccounts(broken)
+    assert.deepEqual(plain(ofType(broken, 'accounts').map((p) => p.data.list)), [null], JSON.stringify(answer))
+  }
+})
+
+test('выбор аккаунта: в ответ уходят только строки, не больше потолка', async () => {
+  const many = Array.from({ length: 12 }, (_, n) => `u${n}•••@example.com`)
+  const page = mountContent({ background: pickBackground({ ok: true, list: ['ok•••@example.com', 5, null, { a: 1 }, ...many] }) })
+  page.hello({ wants: 'gemini', stage: 'need' })
+  await settle()
+  await askAccounts(page)
+  const list = ofType(page, 'accounts')[0].data.list
+  assert.equal(list.length, 6)
+  assert.ok(list.every((mask) => typeof mask === 'string'))
+  assert.equal(list[0], 'ok•••@example.com')
+})
+
+// ⚠️⚠️ Список адресов всех аккаунтов браузера отдаётся ТОЛЬКО по настоящему нажатию человека (как сессия): сообщением страницы
+// просить его нельзя — иначе метрика или чужой скрипт на странице заказа читали бы адреса, в том числе рабочие, без единого нажатия.
+// Вернуть слушателю сообщений ветку `accounts`, снять `isTrusted` или проверку обёртки — тест краснеет.
+test('выбор аккаунта: не настоящее нажатие, нажатие мимо ссылки, другой сервис и просьба сообщением страницы — списка не просят и не отдают', async () => {
+  const page = mountContent({ background: pickBackground() })
+  page.hello({ wants: 'gemini', stage: 'need' })
+  await settle()
+  await askAccounts(page, { trusted: false })
+  await askAccounts(page, { onLink: false })
+  await askAccounts(page, { service: 'claude' })
+  await askAccounts(page, { service: 'nope' })
+  page.rawMessage({ data: { astrum: 'astrum-page', type: 'accounts', service: 'gemini' } })
+  page.rawMessage({ origin: 'https://evil.example', data: { astrum: 'astrum-page', type: 'accounts', service: 'gemini' } })
+  await settle()
+  assert.equal(page.sent.some((m) => m.type === 'accounts'), false)
+  assert.deepEqual(ofType(page, 'accounts'), [])
+})
+
+test('выбор аккаунта: список — только пока заказ ждёт сессию Gemini; другому этапу и чужому заказу — ни запроса, ни ответа', async () => {
+  const idle = [
+    { wants: 'claude', stage: 'need' },
+    { wants: 'gemini', stage: 'running' },
+    { wants: 'gemini', stage: 'have' },
+    { wants: null, stage: null, order: null },
+  ]
+  for (const hello of idle) {
+    const page = mountContent({ background: pickBackground() })
+    page.hello(hello)
+    await settle()
+    await askAccounts(page)
+    assert.equal(page.sent.some((m) => m.type === 'accounts'), false, JSON.stringify(hello))
+    assert.deepEqual(ofType(page, 'accounts'), [], JSON.stringify(hello))
+  }
+})
+
+test('выбор аккаунта: заказ ушёл с экрана, пока список читался, — странице он не отправляется', async () => {
+  let release
+  const page = mountContent({ background: (m) => (m.type === 'accounts' ? new Promise((resolve) => (release = () => resolve({ ok: true, list: PICK_MASKS }))) : pickBackground()(m)) })
+  page.hello({ wants: 'gemini', stage: 'need' })
+  await settle()
+  await askAccounts(page)
+  page.hello({ wants: null, stage: null, order: null })
+  release()
+  await settle()
+  assert.deepEqual(ofType(page, 'accounts'), [])
+})
+
+test('выбор аккаунта: «аккаунты изменились» при передаче — странице отказ и СВЕЖИЙ список вдогонку, чтобы выбрать заново', async () => {
+  const page = mountContent({
+    background: (m) => {
+      if (m.type === 'session') return { ok: false, code: 'account_changed' }
+      return pickBackground()(m)
+    },
+  })
+  page.hello({ wants: 'gemini', stage: 'need' })
+  await settle()
+  page.click({ service: 'gemini', attrs: WORK })
+  await settle()
+  assert.deepEqual(plain(ofType(page, 'fail').map((p) => p.data.code)), ['account_changed'])
+  assert.deepEqual(plain(ofType(page, 'accounts').map((p) => p.data.list)), [PICK_MASKS])
+  assert.equal(page.delivered.length, 0)
+  // Другой отказ — списка вдогонку нет: он нужен только когда выбор устарел.
+  const other = mountContent({ background: (m) => (m.type === 'session' ? { ok: false, code: 'unavailable' } : pickBackground()(m)) })
+  other.hello({ wants: 'gemini', stage: 'need' })
+  await settle()
+  other.click({ service: 'gemini', attrs: WORK })
+  await settle()
+  assert.deepEqual(ofType(other, 'accounts'), [])
+})
+
+test('выбор аккаунта: нажатие с выбранным — фону уходят номер и маска; без выбора ключа `account` нет вовсе', async () => {
+  const page = mountContent({ background: pickBackground() })
+  page.hello({ wants: 'gemini', stage: 'need' })
+  await settle()
+  page.click({ service: 'gemini', attrs: WORK })
+  await settle()
+  assert.deepEqual(sessionAsks(page), [{ type: 'session', service: 'gemini', profile: false, account: { index: 1, mask: 'work•••@example.com' } }])
+  assert.equal(page.delivered.length, 1)
+  // Без выбора — как прежде: основной аккаунт, и в просьбе названия нет.
+  const plainPage = mountContent({ background: pickBackground() })
+  plainPage.hello({ wants: 'gemini', stage: 'need' })
+  await settle()
+  plainPage.click({ service: 'gemini' })
+  await settle()
+  assert.deepEqual(sessionAsks(plainPage), [{ type: 'session', service: 'gemini', profile: false }])
+})
+
+test('выбор аккаунта: негодное название на кнопке — отказ странице, фон сессию не читает; одного из двух атрибутов мало', async () => {
+  const bad = [
+    { 'data-astrum-account': '1' },
+    { 'data-astrum-account-mask': 'work•••@example.com' },
+    { 'data-astrum-account': '0', 'data-astrum-account-mask': 'work•••@example.com' },
+    { 'data-astrum-account': 'x', 'data-astrum-account-mask': 'work•••@example.com' },
+    { 'data-astrum-account': '1', 'data-astrum-account-mask': 'work.scar@example.com' },
+  ]
+  for (const attrs of bad) {
+    const page = mountContent({ background: pickBackground() })
+    page.hello({ wants: 'gemini', stage: 'need' })
+    await settle()
+    page.click({ service: 'gemini', attrs })
+    await settle()
+    assert.deepEqual(sessionAsks(page), [], JSON.stringify(attrs))
+    assert.equal(page.delivered.length, 0, JSON.stringify(attrs))
+    assert.deepEqual(plain(ofType(page, 'fail').map((p) => p.data.code)), ['bad_account'], JSON.stringify(attrs))
+  }
+})
+
+test('выбор аккаунта: «Передать сессию» в окне расширения берёт выбор с кнопки страницы', async () => {
+  const page = mountContent({ background: pickBackground() })
+  page.hello({ wants: 'gemini', stage: 'need' })
+  await settle()
+  page.wrap('gemini', WORK)
+  assert.deepEqual(plain(await page.fromExtension({ type: 'handoff', service: 'gemini' })), { ok: true })
+  assert.deepEqual(sessionAsks(page), [{ type: 'session', service: 'gemini', profile: false, account: { index: 1, mask: 'work•••@example.com' } }])
+  // Кнопки нет или выбора нет — основной аккаунт.
+  const bare = mountContent({ background: pickBackground() })
+  bare.hello({ wants: 'gemini', stage: 'need' })
+  await settle()
+  assert.deepEqual(plain(await bare.fromExtension({ type: 'handoff', service: 'gemini' })), { ok: true })
+  bare.hello({ wants: 'gemini', stage: 'need' })
+  bare.wrap('gemini', {})
+  await bare.fromExtension({ type: 'handoff', service: 'gemini' })
+  assert.deepEqual(sessionAsks(bare), [{ type: 'session', service: 'gemini', profile: false }, { type: 'session', service: 'gemini', profile: false }])
+  // Негодное название на кнопке — отказ и из окна.
+  const broken = mountContent({ background: pickBackground() })
+  broken.hello({ wants: 'gemini', stage: 'need' })
+  await settle()
+  broken.wrap('gemini', { 'data-astrum-account': '1' })
+  assert.deepEqual(plain(await broken.fromExtension({ type: 'handoff', service: 'gemini' })), { ok: false, code: 'bad_account' })
+  assert.deepEqual(sessionAsks(broken), [])
 })

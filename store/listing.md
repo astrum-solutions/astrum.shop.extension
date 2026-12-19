@@ -59,6 +59,7 @@ Argon») — описание называло шесть сайтов спис�
 • Ничего не хранится и не отправляется другим сайтам; своего сервера нет.
 • Работает только на сайтах этих нейросетей и магазина. Историю посещений, пароли и другие сайты не видит — кроме адреса вкладки, где вы нажали значок.
 • У Gemini берётся только вход в аккаунт Google: переписка, файлы, календарь и другие сервисы Google не читаются.
+• Если в браузере несколько аккаунтов Google, нужный выбираете из списка: показываются только скрытые адреса почты, ничего не хранится.
 • Сторонней рекламы и счётчиков нет.
 • Сессия нужна, чтобы включить подписку; после активации она удаляется.
 
@@ -130,7 +131,7 @@ Used only while a Google sign-in confirmation window is open: it is opened by th
 ### Обоснование доступа к сайтам (Host permissions)
 
 ```text
-claude.ai, chatgpt.com, grok.com, higgsfield.ai and google.com (Gemini) are the services the store activates. The extension asks them for the user's own account e-mail and plan (shown masked in the popup) and, for ChatGPT, reads the session from its session endpoint on click. On google.com it reads only the user's Google sign-in cookies and the Gemini page gemini.google.com for the selected e-mail (fallback: myaccount.google.com), and, on the user's click, opens Google's sign-in verification window and watches its redirects (webRequest); Gmail, Drive and other Google services are not read. astrum.shop and activate.astrum.shop are the store's own sites: the content script runs only there, on an order or key activation page, and puts the session into the order form on the user's click. *.google.com is requested for http:// and https://: sign-in cookies without the Secure flag (SID, HSID, APISID) reach an extension only with an http:// permission. Requests go only over https://.
+claude.ai, chatgpt.com, grok.com, higgsfield.ai and google.com (Gemini) are the services the store activates. It asks them for the user's own e-mail and plan (shown masked) and reads ChatGPT's session from its endpoint on click. On google.com it reads only the user's sign-in cookies and the Gemini page gemini.google.com for the account e-mail: the selected one or, when the user opens the account choice, each signed-in account (up to six), shown masked (fallback: myaccount.google.com). On click it opens Google's sign-in verification window and watches its redirects (webRequest). Gmail, Drive and other Google services are not read. astrum.shop and activate.astrum.shop are the store's own sites: the content script runs only there, on an order or key page, and on click puts the session into the order form. *.google.com is requested for http:// and https://: sign-in cookies without the Secure flag (SID, HSID, APISID) reach an extension only with http://. Requests go only over https://.
 ```
 
 ### Удалённый код (Remote code)
