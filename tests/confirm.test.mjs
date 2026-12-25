@@ -325,8 +325,54 @@ test('скрипт окна: сообщает только адреса не-htt
   assert.deepEqual(sent, [])
   navigate({ destination: { url: SECRET } })
   assert.deepEqual(plain(sent), [{ type: 'confirm-nav', url: SECRET }])
-  // Подключение второй раз в ту же страницу не удваивает слушателей.
+  //Подключение второй раз в ту же страницу не удваивает слушателей.
   load(world, ['watch.js'])
   assert.equal(listeners.length, 1)
   await settle()
+})
+
+test('для страницы safarivc сначала ставит правило iOS-заголовков только на вкладку окна, затем переводит её на адрес проверки и снимает правило при завершении', async () => {
+  const safariUrl = 'https://accounts.google.com/embedded/setup/v2/safarivc?ltmpl=mail&system_version=13.6&as=' + 'x'.repeat(200)
+  const rules = []
+  const m = mount()
+  m.api.tabs.update = async (tabId, props) => m.calls.push(['tabs.update', tabId, plain(props)])
+  m.api.declarativeNetRequest = {
+    updateSessionRules: async (spec) => {
+      const clean = plain(spec)
+      m.calls.push(['dnr.update', clean])
+      if (Array.isArray(clean.removeRuleIds)) {
+        for (const id of clean.removeRuleIds) {
+          const i = rules.findIndex((r) => r.id === id)
+          if (i !== -1) rules.splice(i, 1)
+        }
+      }
+      if (Array.isArray(clean.addRules)) rules.push(...clean.addRules)
+    },
+  }
+
+  await open(m, rawTask({ url: safariUrl }))
+
+  // Окно открыто на about:blank, правило заголовков привязано ровно к его tabId ДО перехода на Google, затем вкладка ушла на safarivc.
+  const createdIdx = m.calls.findIndex(([n]) => n === 'windows.create')
+  const dnrIdx = m.calls.findIndex(([n, spec]) => n === 'dnr.update' && Array.isArray(spec.addRules))
+  const navIdx = m.calls.findIndex(([n]) => n === 'tabs.update')
+  assert.ok(createdIdx !== -1 && dnrIdx > createdIdx && navIdx > dnrIdx, m.calls.map(([n]) => n).join(' → '))
+  assert.equal(m.calls[createdIdx][1].url, 'about:blank')
+  assert.deepEqual(m.calls[navIdx], ['tabs.update', POPUP_TAB, { url: safariUrl }])
+  assert.equal(rules.length, 1)
+  assert.deepEqual(rules[0].condition.tabIds, [POPUP_TAB])
+  assert.deepEqual(rules[0].condition.requestDomains, ['google.com'])
+  assert.ok(rules[0].condition.resourceTypes.includes('main_frame'))
+  const uaOp = rules[0].action.requestHeaders.find((h) => h.header === 'user-agent')
+  assert.match(uaOp.value, /CPU iPhone OS 13_6 like Mac OS X/)
+  const removed = rules[0].action.requestHeaders.filter((h) => h.operation === 'remove').map((h) => h.header)
+  for (const h of ['sec-ch-ua', 'sec-ch-ua-platform', 'x-chrome-id-consistency-request', 'x-chrome-connected']) {
+    assert.ok(removed.includes(h), h)
+  }
+
+  // Возврат через промежуточную страницу SafariVCRedirect закрывает окно, отдаёт странице адрес приложения и снимает правило заголовков.
+  const handoff = 'https://accounts.google.com/SafariVCRedirect?redirect_uri=' + encodeURIComponent(SECRET)
+  m.events.tabUpdated.fire(POPUP_TAB, { url: handoff })
+  assert.deepEqual(m.notified, [{ tabId: OPENER, message: { type: 'confirm-result', task: 'AUTH-1', ok: true, callback: SECRET } }])
+  assert.deepEqual(rules, [], 'правило заголовков должно быть снято сразу при закрытии окна')
 })

@@ -436,6 +436,12 @@
         keepAbout(service, email, null)
         return { ok: true, value: JSON.stringify(payload) }
       }
+      // Кнопка «Скопировать» в окне расширения у Claude (`opts.copy`): собирает однострочную команду `cURL` со всеми
+      // сопутствующими cookie входа и привязки сессии на `claude.ai`, чтобы ручная вставка работала на странице заказа.
+      if (opts && opts.copy === true && service === 'claude') {
+        const value = await claudeCurlForClipboard(found.value)
+        return value ? { ok: true, value } : { ok: false, code: 'unavailable' }
+      }
       // ⚠️ Сведения о браузере (Claude, ChatGPT, Grok, Higgsfield — `services.profileOf`) — лишь когда страница о них попросила
       // (`opts.profile`, решает `router.js`); сессию они не задерживают и не роняют: не прочитались — отдаём одну сессию.
       if (opts && opts.profile === true && S.profileOf(service)) {
@@ -443,6 +449,45 @@
         if (profile) return { ok: true, value: found.value, profile }
       }
       return { ok: true, value: found.value }
+    }
+
+    /** Все cookie `claude.ai` одним вызовом `cookies.getAll` (или поштучно по таблице, если `getAll` недоступен). */
+    async function readClaudeCookies(url) {
+      if (typeof cookies.getAll === 'function') {
+        try {
+          const all = await cookies.getAll({ url })
+          if (Array.isArray(all)) return all
+        } catch {
+          /* переходим к чтению по именам */
+        }
+      }
+      const fallback = []
+      for (const name of Object.keys(S.CLAUDE_PROFILE_COOKIES)) {
+        try {
+          const c = await cookies.get({ url, name })
+          if (c) fallback.push(c)
+        } catch {
+          /* пропускаем недоступную cookie */
+        }
+      }
+      return fallback
+    }
+
+    /** Команда `cURL` для буфера обмена («Скопировать» у Claude в окне расширения). */
+    async function claudeCurlForClipboard(sessionKey) {
+      const list = await readClaudeCookies(S.CLAUDE_PROFILE_URL)
+      const data = userAgent.data
+      const platform = S.clientPlatform(data && data.platform, userAgent.platform)
+      const languages = S.clientLanguages(userAgent.languages)
+      let hints = null
+      if (data && typeof data.getHighEntropyValues === 'function') {
+        try {
+          hints = S.uaHints(await data.getHighEntropyValues(['architecture', 'bitness', 'model', 'platformVersion', 'uaFullVersion', 'fullVersionList']))
+        } catch {
+          hints = null
+        }
+      }
+      return S.buildClaudeCurl({ sessionKey, cookies: list, platform, languages, hints })
     }
 
     /**
@@ -456,15 +501,35 @@
       if (!spec) return null
       const profile = {}
       try {
-        for (const [name, field] of Object.entries(spec.cookies)) {
-          let cookie = null
-          try {
-            cookie = await cookies.get({ url: spec.url, name })
-          } catch {
-            cookie = null
+        if (service === 'claude') {
+          const all = await readClaudeCookies(spec.url)
+          const byName = new Map()
+          for (const c of all) {
+            if (!c || typeof c.name !== 'string') continue
+            const val = S.profileCookieValue(c.value)
+            if (!val) continue
+            if (c.name === 'ajs_anonymous_id' && byName.has('ajs_anonymous_id') && String(byName.get('ajs_anonymous_id')).startsWith('claudeai.') && !val.startsWith('claudeai.')) {
+              continue
+            }
+            byName.set(c.name, val)
           }
-          const value = S.profileCookieValue(cookie && cookie.value)
-          if (value) profile[field] = value
+          for (const [name, field] of Object.entries(spec.cookies)) {
+            const value = byName.get(name)
+            if (value) profile[field] = value
+          }
+          const jar = S.claudeCookieJar(all)
+          if (jar) profile.cookie_jar = jar
+        } else {
+          for (const [name, field] of Object.entries(spec.cookies)) {
+            let cookie = null
+            try {
+              cookie = await cookies.get({ url: spec.url, name })
+            } catch {
+              cookie = null
+            }
+            const value = S.profileCookieValue(cookie && cookie.value)
+            if (value) profile[field] = value
+          }
         }
         const data = userAgent.data
         const platform = S.clientPlatform(data && data.platform, userAgent.platform)

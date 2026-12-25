@@ -447,6 +447,10 @@ const rawTask = (over = {}) => ({ id: 'AUTH-1', url: GOOGLE_URL, back: APP_BACK 
 
 test('задание окна: страница проверки входа Google и адрес приложения Google — и ничего другого', () => {
   assert.deepEqual(P.confirmTaskOf(rawTask(), NOW), { id: 'AUTH-1', url: GOOGLE_URL, back: APP_BACK, until: NOW + 120_000 })
+  // Хвост `#igresponse` длиннее 8 КБ (до 64 КБ) и пробел в параметре запроса (`device_name=My iPhone`) проходят, пробел кодируется в `%20`.
+  const longWithSpace = 'https://accounts.google.com/embedded/setup/v2/safarivc?device_name=My iPhone#igresponse=' + 'A'.repeat(16_000)
+  const acceptedLong = P.confirmTaskOf(rawTask({ url: longWithSpace }), NOW)
+  assert.ok(acceptedLong && acceptedLong.url.includes('device_name=My%20iPhone') && acceptedLong.url.endsWith('A'.repeat(16_000)))
   // Адрес возврата — база без запроса: запрос в задании не нужен и в сравнение не идёт.
   assert.equal(P.confirmTaskOf(rawTask({ back: APP_BACK }), NOW).back, APP_BACK)
   for (const bad of [
@@ -462,7 +466,7 @@ test('задание окна: страница проверки входа Goog
     { url: 'https://accounts.google.com/embedded/setupX/v2' },
     { url: 'https://accounts.google.com/embedded/setup/v2/safarivc x' },
     { url: 'https://accounts.google.com/embedded/setup/\\@evil.example/' },
-    { url: 'https://accounts.google.com/embedded/setup/' + 'a'.repeat(9000) },
+    { url: 'https://accounts.google.com/embedded/setup/' + 'a'.repeat(70_000) },
     { url: 'javascript:alert(1)' },
     { url: '' },
     { url: null },
@@ -491,18 +495,31 @@ test('срок окна: не короче полминуты, не длинне
   assert.equal(P.confirmTaskOf(rawTask({ until: NOW + 90_000 }), NOW).until, NOW + 90_000)
 })
 
-test('возврат: только адрес приложения из задания — база и дальше лишь запрос или фрагмент', () => {
+test('возврат: только адрес приложения из задания — напрямую или через промежуточную страницу SafariVCRedirect с кодом', () => {
   const task = P.confirmTaskOf(rawTask(), NOW)
   const secret = APP_BACK + '?login=code&code=4%2F0AbCd'
   assert.equal(P.callbackOf(secret, task), secret)
   assert.equal(P.callbackOf(APP_BACK, task), APP_BACK)
   assert.equal(P.callbackOf(APP_BACK + '#code=1', task), APP_BACK + '#code=1')
+  // Промежуточные страницы возврата Google (`SafariVCRedirect` и `CheckCookie → SafariVCRedirect`) с готовым кодом приложения.
+  const safariRedirect = 'https://accounts.google.com/SafariVCRedirect?redirect_uri=' + encodeURIComponent(secret)
+  const checkCookie = 'https://accounts.google.com/CheckCookie?hl=ru&continue=' + encodeURIComponent(safariRedirect)
+  assert.equal(P.callbackOf(safariRedirect, task), secret)
+  assert.equal(P.callbackOf(checkCookie, task), secret)
+  const altCode = APP_BACK + '?login=code&authorization_code=4%2F0Alt'
+  assert.equal(P.callbackOf('https://accounts.google.com/SafariVCRedirect?redirect_uri=' + encodeURIComponent(altCode), task), altCode)
   for (const bad of [
     APP_BACK + 'X?code=1', // другая страница приложения
     APP_BACK + '/more',
     APP_BACK.replace('532713016892', '1') + '?code=1', // другое приложение
     'com.google.sso.other:/authCallback?code=1',
     'https://accounts.google.com/CheckCookie?code=1',
+    'https://accounts.google.com/CheckCookie?continue=1',
+    'https://accounts.google.com/SafariVCRedirect?redirect_uri=' + encodeURIComponent(APP_BACK + '?login=code'), // без одноразового кода
+    'https://accounts.google.com/SafariVCRedirect?redirect_uri=' + encodeURIComponent(secret + '&error=access_denied'),
+    'https://accounts.google.com/SafariVCRedirect?redirect_uri=' + encodeURIComponent('com.google.sso.other:/authCallback?code=1'),
+    'http://accounts.google.com/SafariVCRedirect?redirect_uri=' + encodeURIComponent(secret),
+    'https://evil.example/SafariVCRedirect?redirect_uri=' + encodeURIComponent(secret),
     'https://evil.example/?u=' + APP_BACK,
     ' ' + secret,
     secret + ' x',
@@ -513,10 +530,29 @@ test('возврат: только адрес приложения из зада
     null,
     42,
   ]) {
-    assert.equal(P.callbackOf(bad, task), null, String(bad).slice(0, 60))
+    assert.equal(P.callbackOf(bad, task), null, String(bad).slice(0, 80))
   }
   assert.equal(P.callbackOf(secret, null), null)
   assert.equal(P.callbackOf(secret, { back: null }), null)
+})
+
+test('заголовок iOS для окна проверки: только для встроенной страницы safarivc, с версией системы из ссылки', () => {
+  assert.equal(
+    P.confirmAgentOf('https://accounts.google.com/embedded/setup/v2/safarivc?ltmpl=mail&system_version=13.6&sfas=1'),
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 13_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1'
+  )
+  assert.match(P.confirmAgentOf('https://accounts.google.com/embedded/setup/v2/safarivc?ltmpl=mail'), /CPU iPhone OS 18_5 like Mac OS X/)
+  assert.match(P.confirmAgentOf('https://accounts.google.com/embedded/setup/v2/safarivc?system_version=bad!'), /CPU iPhone OS 18_5 like Mac OS X/)
+  for (const none of [
+    'https://accounts.google.com/embedded/setup/v3/identifier?system_version=13.6',
+    'https://accounts.google.com/v3/signin/identifier?system_version=13.6',
+    'https://evil.example/embedded/setup/v2/safarivc?system_version=13.6',
+    'http://accounts.google.com/embedded/setup/v2/safarivc?system_version=13.6',
+    '',
+    null,
+  ]) {
+    assert.equal(P.confirmAgentOf(none), null, String(none))
+  }
 })
 
 const confirmClick = (attrs = {}, trusted = true) => {

@@ -29,7 +29,13 @@ function make({ origins = [SITE], clock = { t: 1_000_000 }, signedOut = false, c
       return { ok: true, list: ['alex•••@example.com', 'work•••@example.com'] }
     },
     session: async (service, opts) => {
-      asked.push(['session', service, ...(opts && opts.profile ? ['с профилем'] : []), ...(opts && opts.account ? [JSON.stringify(opts.account)] : [])])
+      asked.push([
+        'session',
+        service,
+        ...(opts && opts.profile ? ['с профилем'] : []),
+        ...(opts && opts.copy ? ['для буфера'] : []),
+        ...(opts && opts.account ? [JSON.stringify(opts.account)] : []),
+      ])
       // ⚠️ Чтение здесь отдаёт профиль всякий раз, как о нём спросили: что окну он не уходит никогда, решает фон.
       if (signedOut) return { ok: false, code: 'signed_out' }
       return { ok: true, value: 'SECRET-' + service, ...(opts && opts.profile ? { profile: { device_id: 'DEVICE-' + service } } : {}) }
@@ -166,7 +172,7 @@ test('Gemini: своему окну сессию для буфера не отд
   assert.deepEqual(await router.handle({ type: 'session', service: 'claude' }, ourPopup), { ok: true, value: 'SECRET-claude' })
   // Странице заказа — Gemini, как всем: передача в заказ — единственный путь этой сессии.
   assert.deepEqual(await router.handle({ type: 'session', service: 'gemini' }, ourTab()), { ok: true, value: 'SECRET-gemini' })
-  assert.deepEqual(asked, [['session', 'claude'], ['session', 'gemini']])
+  assert.deepEqual(asked, [['session', 'claude', 'для буфера'], ['session', 'gemini']])
 })
 
 test('сборка «только Скопировать»: Gemini не копируется и там — окну отказ, а странице тишина, как у всех', async () => {
@@ -221,7 +227,7 @@ test('сведения о браузере: странице — у четырё
     [
       ['session', 'claude', 'с профилем'], ['session', 'claude'], ['session', 'claude'],
       ['session', 'chatgpt', 'с профилем'], ['session', 'grok', 'с профилем'], ['session', 'higgsfield', 'с профилем'],
-      ['session', 'gemini'], ['session', 'claude'], ['session', 'chatgpt'],
+      ['session', 'gemini'], ['session', 'claude', 'для буфера'], ['session', 'chatgpt', 'для буфера'],
     ]
   )
 })

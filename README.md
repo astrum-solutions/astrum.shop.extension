@@ -27,7 +27,7 @@
 ![Шаг на странице заказа: «Передать сессию Claude»](store/screens/screen-2.png)
 
 Без открытого заказа окно показывает, в какие сервисы вы вошли в этом браузере, под какой почтой и на каком тарифе.
-«Скопировать» кладёт сессию в буфер обмена (у Gemini его нет — её сессию передают только в заказ).
+«Скопировать» кладёт сессию в буфер обмена (у Claude — в виде команды `cURL` со служебными cookie входа `claude.ai`, готовой для ручной вставки в заказ; у Gemini его нет — её сессию передают только в заказ).
 
 ![Список сервисов в окне расширения](store/screens/screen-4.png)
 
@@ -48,9 +48,9 @@
   не может.
 - У Claude, ChatGPT, Grok и Higgsfield (у Gemini — нет) и только если страница заказа об этом попросила, вместе с сессией уходят сведения
   о вашем браузере: система (Windows или macOS), языки браузера и номер устройства, который сервис сам ставит браузеру (у ChatGPT —
-  cookie `oai-did`, у Grok — `grok_device_id`). У Claude — ещё cookie claude.ai с идентификаторами устройства и сеанса, подсказка
-  маршрутизации, система и её версия, архитектура и разрядность процессора, модель устройства, полная версия браузера и список его
-  названий с версиями. Окну расширения и буферу обмена они не отдаются.
+  cookie `oai-did`, у Grok — `grok_device_id`). У Claude — ещё служебные cookie входа и привязки сессии `claude.ai` (включая `__Host-sessionBinding`, идентификаторы устройства и сеанса, подсказку
+  маршрутизации; маркетинговые cookie не берутся), система и её версия, архитектура и разрядность процессора, модель устройства, полная версия браузера и список его
+  названий с версиями. Окну расширения отдельный пакет сведений о браузере не отдаётся (при нажатии «Скопировать» у Claude служебные cookie входа `claude.ai` и заголовки входят в копируемую команду `cURL`).
 - Расширение **ничего не хранит** и ничего не отправляет другим сайтам. Своего сервера у него нет.
 - Оно работает только на `claude.ai`, `chatgpt.com`, `grok.com`, `higgsfield.ai`, `google.com` (для Gemini — вход в сервис живёт на `google.com`), `astrum.shop` и `activate.astrum.shop`. Другие сайты, историю браузера и
   пароли не видит. Единственное исключение — адрес вкладки, на которой вы нажали значок: он нужен, чтобы узнать страницу
@@ -79,9 +79,10 @@ Google». По вашему нажатию расширение открывае
 | Доступ | Зачем |
 | --- | --- |
 | `activeTab` | узнать адрес вкладки, на которой вы нажали значок, и показать окно для страницы проверки личности Claude. Браузер выдаёт этот доступ только по вашему нажатию и только на эту вкладку; содержимое страниц расширение не читает и не меняет |
-| `cookies` | узнать, вошли ли вы в сервис, и прочитать сессию Claude, Grok, Higgsfield и Gemini (для Gemini — набор ваших cookie входа в Google); а также cookie со сведениями о браузере: у Claude — семь cookie claude.ai, у ChatGPT — `oai-did`, у Grok — `grok_device_id` |
+| `cookies` | узнать, вошли ли вы в сервис, и прочитать сессию Claude, Grok, Higgsfield и Gemini (для Gemini — набор ваших cookie входа в Google, для Claude — `sessionKey` и служебные cookie привязки сессии `claude.ai`); а также cookie со сведениями о браузере: у Claude — служебные cookie `claude.ai`, у ChatGPT — `oai-did`, у Grok — `grok_device_id` |
 | сайты `claude.ai`, `chatgpt.com`, `grok.com`, `higgsfield.ai` и `google.com` | узнать почту и тариф аккаунта, прочитать сессию ChatGPT и собрать сессию Gemini (с `google.com` — только cookie входа в Google, страницу Gemini `gemini.google.com` и, как запасную, страницу вашего профиля `myaccount.google.com` — за выбранной почтой). Доступ к `google.com` запрошен и по `http://`, и по `https://`: часть cookie входа в Google (`SID`, `HSID`, `APISID`) не помечена как защищённая, а браузер отдаёт такие cookie расширению только при доступе по `http://`. Сами запросы расширение отправляет только по `https://`. |
 | `webRequest` | заметить в окне проверки входа Google ответ-перенаправление на адрес приложения; только наблюдение, запросы не блокируются и не меняются, предупреждения при установке у права нет |
+| `declarativeNetRequestWithHostAccess` | только пока открыто окно проверки входа Google и только для его вкладки: выставить заголовок мобильного браузера iOS для встроенной страницы `safarivc` (настольным браузерам на Windows и Linux она отвечает ошибкой 400); чужие вкладки не затрагиваются, предупреждения при установке нет |
 | сайты `astrum.shop`, `activate.astrum.shop` и `scripting` | связать расширение со страницей вашего заказа или активации ключа, в том числе во вкладке, открытой до установки |
 
 ## Проверьте сами
@@ -158,8 +159,8 @@ subscription they paid for on that account.
   complete that verification for you — a service of the store — and a button opens the page for ordering that service
   on the store's website. The extension only looks at the tab's address (the `activeTab` permission); it does not read
   or change the page.
-- For Claude, ChatGPT, Grok and Higgsfield (not for Gemini), and only if the order page asks for it, details of your browser are passed with the session: the operating system (Windows or macOS), the browser languages and the device number the service itself gives the browser (for ChatGPT — the `oai-did` cookie, for Grok — `grok_device_id`). For Claude also claude.ai cookies that identify the device and the session, a routing hint, and what the browser reports: the operating system and its version, the processor architecture and bitness, the device model, the full browser version and the list of its brand names with versions. They are never given to the extension window or the clipboard.
-- For Gemini, if the service asks you to confirm your Google sign-in, the order page shows a button; on your click the extension opens a separate Google verification window, picks up the app address Google sends you back to, closes the window and hands that address to the one order page you clicked on. It types nothing in that window and reads no page contents (the `webRequest` permission is observation only).
+- For Claude, ChatGPT, Grok and Higgsfield (not for Gemini), and only if the order page asks for it, details of your browser are passed with the session: the operating system (Windows or macOS), the browser languages and the device number the service itself gives the browser (for ChatGPT — the `oai-did` cookie, for Grok — `grok_device_id`). For Claude also first-party sign-in and session-binding cookies of `claude.ai` (including `__Host-sessionBinding`, device and session identifiers, and a routing hint; analytics cookies are skipped), and what the browser reports: the operating system and its version, the processor architecture and bitness, the device model, the full browser version and the list of its brand names with versions. The separate browser-details object is never given to the extension window (for Claude, clicking «Скопировать» copies a `cURL` command carrying `claude.ai`'s sign-in cookies and browser headers so manual paste works).
+- For Gemini, if the service asks you to confirm your Google sign-in, the order page shows a button; on your click the extension opens a separate Google verification window, picks up the app address Google sends you back to, closes the window and hands that address to the one order page you clicked on. While that window is open, a temporary session header rule (`declarativeNetRequestWithHostAccess`, scoped solely to that window's tab) presents an iOS Safari `User-Agent` so Google's embedded `safarivc` verification page opens on Windows and Linux as well; it types nothing in that window and reads no page contents (the `webRequest` permission is observation only).
 - The extension **stores nothing** and sends nothing to any other site. It has no server of its own.
 - It works only on `claude.ai`, `chatgpt.com`, `grok.com`, `higgsfield.ai`, `google.com`, `astrum.shop` and `activate.astrum.shop` — the one
   exception is the address of the tab you clicked on. Access to `google.com` is requested for both `http://` and `https://` addresses: some of Google's sign-in cookies (`SID`, `HSID`, `APISID`) are not marked Secure, and the browser hands such cookies to an extension only when it holds an `http://` permission for that host. The extension itself sends requests only over `https://`.

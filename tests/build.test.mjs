@@ -35,7 +35,7 @@ for (const target of ['chrome', 'firefox']) {
     // `webRequest` (1.5.0) — только наблюдение за ответами в окне подтверждения входа Google (`confirm.js`): отдельного
     // предупреждения при установке у него нет. ⚠️ `webNavigation` («Чтение истории») в магазинной сборке НЕТ и быть не должно:
     // он бывает только в диагностической (`pack.mjs --diag`); без него возврат Google ловится всеми семью способами (живой прогон).
-    assert.deepEqual([...manifest.permissions].sort(), ['activeTab', 'cookies', 'scripting', 'webRequest'])
+    assert.deepEqual([...manifest.permissions].sort(), ['activeTab', 'cookies', 'declarativeNetRequestWithHostAccess', 'scripting', 'webRequest'])
     assert.equal(manifest.permissions.includes('tabs'), false)
     assert.equal(manifest.permissions.includes('webNavigation'), false)
     assert.equal(manifest.optional_permissions, undefined)
@@ -425,11 +425,14 @@ test('у чужой вкладки расширение читает тольк�
   const confirm = bare('confirm.js')
   assert.match(confirm, /const WATCH_URLS = \['https:\/\/\*\.google\.com\/\*'\]/, 'скрипт окна — только страницы Google')
   assert.match(confirm, /registerContentScripts\(\[\s*\{ id: WATCH_ID, matches: WATCH_URLS, js: \['watch\.js'\], runAt: 'document_start', allFrames: true, persistAcrossSessions: false \},\s*\]\)/)
-  // Сеть: только наблюдение за ответами страниц Google, только в `confirm.js`, без блокировки и без правки запросов.
+  // Сеть: только наблюдение за ответами страниц Google (`webRequest`) и одно временное правило заголовков вкладки окна проверки
+  // (`declarativeNetRequest.updateSessionRules`), оба — только в `confirm.js`.
   assert.deepEqual([...used('webRequest')].sort(), ['onBeforeRedirect', 'onHeadersReceived'])
   assert.ok(only('confirm.js', /\bwebRequest\b/), 'webRequest — только в confirm.js')
-  assert.equal(/webRequestBlocking|['"]blocking['"]|requestHeaders|extraHeaders|redirectUrl\s*[:=]/.test(confirm.replace(/d\.redirectUrl/g, '')), false, 'webRequest не блокирует и не правит')
+  assert.equal(/webRequestBlocking|['"]blocking['"]|extraHeaders|redirectUrl\s*[:=]/.test(confirm.replace(/d\.redirectUrl/g, '')), false, 'webRequest не блокирует и не перенаправляет')
   assert.match(confirm, /\{ urls: WATCH_URLS \}/)
+  assert.deepEqual([...used('declarativeNetRequest')].sort(), ['updateSessionRules'])
+  assert.ok(only('confirm.js', /\bdeclarativeNetRequest\b/), 'declarativeNetRequest — только в confirm.js')
   // Переходы браузера (`webNavigation`, «Чтение истории») — только у диагностической сборки и только в `confirm.js`: права в
   // манифесте нет, код обращается к ним лишь если право выдано.
   assert.deepEqual([...used('webNavigation')].sort(), ['onBeforeNavigate', 'onErrorOccurred'])
@@ -516,19 +519,26 @@ test('сведения о браузере Claude заявлены одинак�
   }
   assert.match(ru, /сведения о вашем браузере и входе на claude\.ai/)
   assert.match(en, /details of your browser and sign-in on claude\.ai/)
+  assert.match(ru, /__Host-sessionBinding/)
+  assert.match(en, /__Host-sessionBinding/)
+  assert.match(listing, /__Host-sessionBinding/)
+  assert.match(ru, /команды cURL к claude\.ai/)
+  assert.match(en, /cURL command to claude\.ai/)
+  assert.match(listing, /Claude Copy formats a cURL/)
   assert.match(ru, /только если страница заказа об этом попросила/)
   assert.match(en, /only if the order page asks for it/)
-  assert.match(ru, /Окну расширения и буферу обмена[^.]*не отдаются никогда/)
-  assert.match(en, /never given to the extension window or the clipboard/)
-  assert.match(listing, /never given to the popup or put on the clipboard/)
+  assert.match(ru, /Окну расширения отдельный пакет сведений о браузере не отдаётся никогда/)
+  assert.match(en, /separate browser-details object is never given to the extension window/)
+  assert.match(listing, /never given to the popup/)
   assert.ok(popup.includes('сведения о браузере'), 'окно «Как это устроено»: сведения о браузере не названы')
+  assert.ok(popup.includes('cURL'), 'окно «Как это устроено»: копирование cURL у Claude не названо')
   assert.ok(readme.replace(/\s+/g, ' ').includes('сведения о вашем браузере'), 'README: нет сведений о браузере')
   assert.match(readme, /details of your browser are passed with the session/)
   // Дата политики — не старше правки.
-  assert.match(ru, /Последнее изменение: 19 декабря 2026/)
-  // Версия манифеста у обоих — 1.5.0 (подтверждение входа Google, право `webRequest`).
-  assert.equal(manifestOf('chrome').version, '1.5.0')
-  assert.equal(manifestOf('firefox').version, '1.5.0')
+  assert.match(ru, /Последнее изменение: 25 декабря 2026/)
+  // Версия манифеста у обоих — 1.5.3 (заголовок iOS для окна подтверждения входа Google `safarivc` на Windows и Linux).
+  assert.equal(manifestOf('chrome').version, '1.5.3')
+  assert.equal(manifestOf('firefox').version, '1.5.3')
 })
 
 // ⚠️⚠️ С 1.4.2 сведения о браузере бывают и у ChatGPT, Grok и Higgsfield (`services.PROFILE`): номер устройства сервиса (имя cookie — из таблицы),
@@ -568,7 +578,7 @@ test('что расширение читает у ChatGPT, Grok и Higgsfield с
     for (const spec of Object.values(S.PROFILE)) assert.ok(hosts.includes(`${spec.url}/*`), `${browser}: нет доступа к ${spec.url}`)
   }
   // Ни одного нового права ради этих сведений: `cookies` и сайты сервисов у расширения уже были.
-  assert.deepEqual(manifestOf('chrome').permissions, ['activeTab', 'cookies', 'scripting', 'webRequest'])
+  assert.deepEqual([...manifestOf('chrome').permissions].sort(), ['activeTab', 'cookies', 'declarativeNetRequestWithHostAccess', 'scripting', 'webRequest'])
 })
 
 // ⚠️ Подсказки браузера, которые расширение запрашивает (`getHighEntropyValues`), названы в политике, карточке и README СЛОВАМИ — каждая, а не «система и
@@ -624,7 +634,7 @@ test('что расширение читает у Claude сверх сессии
   const hosts = manifestOf('chrome').host_permissions
   assert.ok(hosts.includes('https://claude.ai/*'))
   // Ни одного нового права и ни одного нового сайта ради этих сведений: `cookies` и `claude.ai` у расширения уже были.
-  assert.deepEqual(manifestOf('chrome').permissions, ['activeTab', 'cookies', 'scripting', 'webRequest'])
+  assert.deepEqual([...manifestOf('chrome').permissions].sort(), ['activeTab', 'cookies', 'declarativeNetRequestWithHostAccess', 'scripting', 'webRequest'])
 })
 
 // ⚠️ Поля вкладки «Privacy practices» кабинета магазина — не длиннее 1 000 знаков: длиннее кабинет не принимает (счётчик под полем; при подаче
@@ -638,8 +648,8 @@ test('поля «Privacy practices» в карточке — не длиннее
   const fields = [...listing.slice(from, to).matchAll(/### ([^\n]+)\n+```text\n([\s\S]*?)\n```/g)].map((m) => [m[1], m[2]])
   assert.deepEqual(
     fields.map(([name]) => name.split(' ')[0]),
-    ['Единственное', 'Обоснование', 'Обоснование', 'Обоснование', 'Обоснование', 'Обоснование'],
-    'поля раздела 2: назначение и пять обоснований (activeTab, cookies, scripting, webRequest, сайты)'
+    ['Единственное', 'Обоснование', 'Обоснование', 'Обоснование', 'Обоснование', 'Обоснование', 'Обоснование'],
+    'поля раздела 2: назначение и шесть обоснований (activeTab, cookies, declarativeNetRequestWithHostAccess, scripting, webRequest, сайты)'
   )
   // Кабинет считает знаки так же, как `String.length` (кириллица и кавычки-ёлочки — по одному).
   for (const [name, text] of fields) assert.ok(text.length <= 1000, `${name}: ${text.length} знаков, кабинет примет не больше 1 000`)

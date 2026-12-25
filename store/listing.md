@@ -101,7 +101,7 @@ Argon») — описание называло шесть сайтов спис�
 ### Единственное назначение (Single purpose)
 
 ```text
-The extension is a companion for customers of the astrum.shop store, which activates AI subscriptions (Claude, ChatGPT, Grok, Higgsfield, Gemini) on their own accounts. Only on the user's click it: 1) passes the user's own sign-in session into their own order on astrum.shop (or activate.astrum.shop), only to activate the subscription (Gemini: Google sign-in cookies); 2) on Claude's identity-verification page (portal.anthropic.com/verify) offers the store's verification service; 3) for Gemini, when Google asks to confirm the sign-in, opens Google's verification window and returns its redirect address. For Claude, ChatGPT, Grok and Higgsfield, when the store's order page asks for it, it also passes the operating system, browser languages and the device number the service gives the browser; for Claude also the system and its version, architecture and bitness, device model, full browser version and brand names. Nothing is stored. Source: github.com/astrum-solutions/astrum.shop.extension
+The extension is a companion for customers of astrum.shop, which activates AI subscriptions (Claude, ChatGPT, Grok, Higgsfield, Gemini) on their accounts. Only on the user's click it: 1) passes their sign-in session into their order on astrum.shop or activate.astrum.shop to activate the subscription (Gemini: Google sign-in cookies; Claude Copy: cURL with claude.ai sign-in cookies); 2) on Claude's verification page (portal.anthropic.com/verify) offers the store's verification service; 3) for Gemini, opens Google's sign-in confirmation window and returns its redirect address. For Claude, ChatGPT, Grok and Higgsfield, when the store's order page asks for it, it also passes the OS, browser languages and service device/session cookies; for Claude also the system and its version, architecture and bitness, device model, full browser version and brand names. Nothing is stored. Source: github.com/astrum-solutions/astrum.shop.extension
 ```
 
 ### Обоснование доступа `activeTab`
@@ -113,7 +113,13 @@ Used only when the user clicks the extension's toolbar icon. The popup reads the
 ### Обоснование доступа `cookies`
 
 ```text
-1) To show whether the user is signed in to claude.ai, chatgpt.com, grok.com, higgsfield.ai or Google (google.com, for Gemini). 2) To read the session cookie of claude.ai (sessionKey), grok.com (sso) and higgsfield.ai (__client), and to assemble the Gemini session from the user's own Google sign-in cookies, only on the user's click («Передать сессию» — Pass the session, «Скопировать» — Copy); the Gemini session is never copied. 3) At the same click and only when the store's order page asks for it, to read the cookies that identify the user's own browser to the service — claude.ai: anthropic-device-id, activitySessionId, ajs_anonymous_id, routingHint, lastActiveOrg, sessionKeyLC, sessionKeyV3LC; chatgpt.com: oai-did; grok.com: grok_device_id — and pass them to the order page with the session; they are never given to the popup or put on the clipboard, and are not stored. cookies.onChanged only refreshes the signed-in state. Other sites' cookies are not accessible.
+1) To show whether the user is signed in to claude.ai, chatgpt.com, grok.com, higgsfield.ai or Google (google.com, for Gemini). 2) To read the session of claude.ai (sessionKey and its session-binding cookies, e.g. __Host-sessionBinding), grok.com (sso) and higgsfield.ai (__client), and assemble the Gemini session from Google sign-in cookies, only on click («Передать сессию» — Pass, «Скопировать» — Copy; Claude Copy formats a cURL with claude.ai sign-in cookies; the Gemini session is never copied). 3) On the same click, when the store's order page asks for it, to pass service browser cookies — claude.ai: first-party session-binding cookies and anthropic-device-id, activitySessionId, ajs_anonymous_id, routingHint, lastActiveOrg, sessionKeyLC, sessionKeyV3LC (analytics skipped); chatgpt.com: oai-did; grok.com: grok_device_id — to the order page (never given to the popup, not stored). cookies.onChanged only refreshes signed-in state.
+```
+
+### Обоснование доступа `declarativeNetRequestWithHostAccess`
+
+```text
+Used only while a Google sign-in confirmation window, opened by the user's click on the store's order page (Gemini activation), is open — at most fifteen minutes. Google's embedded sign-in page (accounts.google.com/embedded/setup/v2/safarivc) returns HTTP 400 to non-Apple desktop User-Agents (Windows, Linux). updateSessionRules installs one temporary modifyHeaders session rule scoped strictly to that popup tab (tabIds) and google.com: it sets an iOS Safari User-Agent and strips desktop Chrome Client-Hints and account-consistency headers so the page opens, and removes the rule as soon as the window closes. Other tabs and cookies are never touched, nothing is blocked or redirected.
 ```
 
 ### Обоснование доступа `scripting`
@@ -143,7 +149,7 @@ claude.ai, chatgpt.com, grok.com, higgsfield.ai and google.com (Gemini) are the 
 Отмечены три пункта:
 
 - **Personally identifiable information** — адрес почты аккаунта (показывается в окне под маской);
-- **Authentication information** — сессия сервиса (уходит в заказ по нажатию) и, по просьбе страницы заказа, сведения о браузере: у Claude, ChatGPT, Grok и Higgsfield — система и языки браузера, номер устройства сервиса (у ChatGPT — cookie oai-did, у Grok — grok_device_id); у Claude ещё cookie claude.ai с идентификаторами устройства и сеанса, система и её версия, архитектура и разрядность процессора, модель устройства, полная версия браузера и список его названий с версиями (уходят вместе с сессией, не хранятся);
+- **Authentication information** — сессия сервиса (уходит в заказ по нажатию; у Claude при «Скопировать» копируется командой cURL со служебными cookie входа claude.ai) и, по просьбе страницы заказа, сведения о браузере: у Claude, ChatGPT, Grok и Higgsfield — система и языки браузера, номер устройства сервиса (у ChatGPT — cookie oai-did, у Grok — grok_device_id); у Claude ещё служебные cookie входа и привязки сессии claude.ai с идентификаторами устройства и сеанса, система и её версия, архитектура и разрядность процессора, модель устройства, полная версия браузера и список его названий с версиями (уходят вместе с сессией, не хранятся);
 - **Web history** — адрес вкладки, на которой нажали значок (читается в момент нажатия, чтобы узнать страницу проверки
   личности Claude; не сохраняется и не передаётся) и адреса в окне подтверждения входа Google (пока оно открыто, только
   чтобы поймать адрес возврата; не сохраняются, странице заказа уходит только он сам). Правила магазина относят к данным о посещениях и адреса, с
@@ -177,7 +183,7 @@ https://github.com/astrum-solutions/astrum.shop.extension/blob/main/PRIVACY.md
 активации по ключу — с 1.4.0.
 
 ```text
-Without an order: click the extension icon. The popup lists Claude, ChatGPT, Grok, Higgsfield and Gemini and shows whether you are signed in to each of them in this browser (Gemini follows your Google sign-in on google.com). For a signed-in Claude, ChatGPT, Grok or Higgsfield, «Скопировать» (Copy) puts the session on the clipboard; Gemini has no copy button (its session goes only to the order page, never to the clipboard); for a service you are not signed in to, «Войти» (Sign in) opens its sign-in page.
+Without an order: click the extension icon. The popup lists Claude, ChatGPT, Grok, Higgsfield and Gemini and shows whether you are signed in to each of them in this browser (Gemini follows your Google sign-in on google.com). For a signed-in Claude, ChatGPT, Grok or Higgsfield, «Скопировать» (Copy) puts the session on the clipboard (for Claude — as a cURL command to claude.ai with its sign-in cookies, ready for manual paste into an order); Gemini has no copy button (its session goes only to the order page, never to the clipboard); for a service you are not signed in to, «Войти» (Sign in) opens its sign-in page.
 
 On Claude's identity-verification page (version 1.2.0 and later): open https://portal.anthropic.com/verify in a tab and click the extension icon. The popup shows «Claude просит проверку личности» with the button «Пройти за меня» (Do it for me), which opens https://astrum.shop/checkout?product=claude-identity-check&kyc_mode=portal in a new tab. The window appears only for that exact address (portal.anthropic.com, path /verify or /verify/…); on any other page the popup is the list above. The extension reads only the address of the tab you clicked on (the activeTab permission) and nothing happens until you press the button.
 
@@ -195,6 +201,23 @@ With an order (a demo order, nothing is charged): <ссылка>. Sign in to cla
 1. `PRIVACY.md` и этот файл соответствуют тому, что расширение делает сейчас.
 2. Архив собран командой `node pack.mjs chrome --zip` (тесты зелёные), номер версии новый.
 3. Снимки соответствуют тому, как расширение выглядит сейчас.
+
+### Что нового в 1.5.3 и что поменять в кабинете
+
+Новое: встроенную страницу подтверждения входа Google (`accounts.google.com/embedded/setup/v2/safarivc`) Google отдаёт только устройствам Apple, а настольным браузерам на Windows и Linux отвечает ошибкой 400. Поэтому на время, пока открыто окно проверки Google, расширение включает временное сессионное правило заголовков (`declarativeNetRequest.updateSessionRules`, право `declarativeNetRequestWithHostAccess`) ТОЛЬКО для вкладки этого окна (`tabIds`): выставляет мобильный `User-Agent` iOS Safari и убирает заголовки настольного Chrome (`Sec-CH-UA*`, `X-Chrome-ID-Consistency-Request`, `X-Chrome-Connected`), а при закрытии окна правило сразу снимает. Заодно возврат на адрес приложения Google распознаётся и внутри промежуточных страниц `CheckCookie` → `SafariVCRedirect` самого Google.
+Новое право — `declarativeNetRequestWithHostAccess`: при уже выданном доступе к `google.com` отдельного предупреждения при установке и обновлении у него нет — браузер обновляет расширение у поставивших, не отключая его. В кабинете добавить обоснование `declarativeNetRequestWithHostAccess` (раздел 2) и залить обновлённый `PRIVACY.md` (п. 2.6 и 6.1 на обоих языках).
+
+### Что нового в 1.5.2 и что поменять в кабинете
+
+Новое: из набора служебных cookie `claude.ai` и из копируемой команды `cURL` исключены сетевые cookie защиты края (`cf_clearance`, `__cf_bm`, `_cfuvid`, `__cflb`, `cf_chl_*`), привязанные к текущему сетевому соединению браузера.
+Новых прав, сайтов и видов данных нет — в кабинете после опубликованной 1.5.1 менять тексты и политику не нужно, достаточно загрузить архив `chrome-1.5.2.zip`.
+
+### Что нового в 1.5.1 и что поменять в кабинете
+
+Новое: у Claude сайт сервиса привязал вход к сопутствующим служебным cookie на `claude.ai` (`__Host-sessionBinding`, `__Host-sessionBindingGrace`, `__Host-Http-ant_*` и др.) — одного значения `sessionKey` больше недостаточно. Поэтому:
+1) по просьбе страницы заказа расширение читает и передаёт вместе с `sessionKey` набор служебных cookie входа и привязки сессии `claude.ai` (отбрасывая сторонние маркетинговые cookie вроде `_ga`, `_fbp`, `intercom-*` и флаги интерфейса боковой панели);
+2) кнопка «Скопировать» в окне расширения у Claude теперь кладёт в буфер обмена готовую однострочную команду `cURL` к `claude.ai` с этими cookie и заголовками браузера — её сразу принимает форма ручной вставки на сайте магазина.
+Новых прав и новых сайтов в манифесте нет (`cookies` и `https://claude.ai/*` уже есть) — при обновлении браузер не отключает расширение у поставивших. В кабинете обновить `Single purpose`, обоснование `cookies` и `Test instructions` (разделы 2 и 4), а также залить обновлённый `PRIVACY.md` (п. 2.1, 3.1 и 3.2 на обоих языках).
 
 ### Что нового в 1.5.0 и что поменять в кабинете
 

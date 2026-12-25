@@ -406,14 +406,135 @@
     return out.length ? out.join(',') : null
   }
 
-  /** Знаки, которые допускает значение cookie (RFC 6265): ни пробела, ни кавычки, ни `;`, ни запятой, ни `\`. */
-  const COOKIE_VALUE = /^[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]{1,2048}$/
+  /** Имя и значение cookie по RFC 6265: ни пробела, ни кавычки, ни `;`, ни запятой, ни `\`, ни перевода строки. */
+  const COOKIE_NAME = /^[A-Za-z0-9!#$%&'*+\-.^_`|~]{1,128}$/
+  const COOKIE_VALUE = /^[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]{1,4096}$/
+  const COOKIE_JAR_MAX_PAIRS = 64
+  const COOKIE_JAR_MAX_LEN = 16384
+
+  /** Сторонние счётчики и настройки внешнего вида боковой панели claude.ai — к входу и привязке сессии не относятся. */
+  const CLAUDE_SKIP_EXACT = new Set([
+    'cf_clearance',
+    '__cf_bm',
+    '_cfuvid',
+    '__cflb',
+    '_fbp',
+    '_gcl_au',
+    '__ssid',
+    '__stripe_mid',
+    '__stripe_sid',
+    'anthropic-consent-preferences',
+    'cookie_seed_done',
+    'user-sidebar-pinned',
+    'user-sidebar-visible-on-load',
+    'code-sidebar-pinned',
+    'artifact-app-compose',
+    'artifact-app-viewer',
+    'app-shell-mode',
+  ])
+  const CLAUDE_SKIP_PREFIXES = ['cf_chl_', '_ga', '_dd_s', 'intercom-', 'Optanon', 'mp_']
 
   /** Значение cookie для передачи — или `null`, если оно пустое, длинное или с чужими знаками. */
   function profileCookieValue(value) {
     if (typeof value !== 'string') return null
     const text = value.trim()
     return COOKIE_VALUE.test(text) ? text : null
+  }
+
+  /** Годится ли cookie claude.ai в набор сессии и привязки браузера. */
+  function keepClaudeCookie(name, value) {
+    if (typeof name !== 'string' || !COOKIE_NAME.test(name)) return false
+    if (CLAUDE_SKIP_EXACT.has(name)) return false
+    for (const prefix of CLAUDE_SKIP_PREFIXES) {
+      if (name.startsWith(prefix)) return false
+    }
+    return profileCookieValue(value) !== null
+  }
+
+  /**
+   * Собрать отфильтрованную карту cookie `claude.ai` (`name → value`) из ответа `cookies.getAll`.
+   * Если `ajs_anonymous_id` встретилась дважды (общая на `.claude.ai` и чата `claudeai.…` на `claude.ai`), оставляем `claudeai.…`.
+   */
+  function claudeCookieMap(list) {
+    const map = new Map()
+    let ajsClaude = null
+    for (const item of list || []) {
+      if (!item || typeof item.name !== 'string') continue
+      const name = item.name.trim()
+      const val = profileCookieValue(item.value)
+      if (!val || !keepClaudeCookie(name, val)) continue
+      if (name === 'ajs_anonymous_id' && val.startsWith('claudeai.')) ajsClaude = val
+      map.set(name, val)
+    }
+    if (ajsClaude) map.set('ajs_anonymous_id', ajsClaude)
+    return map
+  }
+
+  /**
+   * Строка `cookie_jar` для передачи странице заказа вместе с `sessionKey` (сам `sessionKey` идёт отдельно, поэтому сюда не дублируется):
+   * включает cookie привязки сессии (`__Host-sessionBinding`, `__Host-sessionBindingGrace`, `__Host-Http-ant_*` и др.). Пусто — `null`.
+   */
+  function claudeCookieJar(list) {
+    const map = claudeCookieMap(list)
+    map.delete('sessionKey')
+    const parts = []
+    let len = 0
+    for (const [name, val] of map.entries()) {
+      const piece = `${name}=${val}`
+      const added = piece.length + (parts.length ? 2 : 0)
+      if (parts.length >= COOKIE_JAR_MAX_PAIRS || len + added > COOKIE_JAR_MAX_LEN) break
+      parts.push(piece)
+      len += added
+    }
+    return parts.length ? parts.join('; ') : null
+  }
+
+  /** Экранирование строки в одинарных кавычках POSIX shell (`'…'`). */
+  const shQuote = (text) => `'${String(text).replace(/'/g, "'\\''")}'`
+
+  /**
+   * Собрать однострочную команду `cURL` для кнопки «Скопировать» у Claude в окне расширения:
+   * при ручной вставке на сайте одного `sessionKey` недостаточно — сервис проверяет и сопутствующие cookie входа на `claude.ai`.
+   */
+  function buildClaudeCurl(opts) {
+    const given = opts || {}
+    const sessionKey = profileCookieValue(given.sessionKey)
+    if (!sessionKey) return null
+    const map = claudeCookieMap(given.cookies)
+    map.set('sessionKey', sessionKey)
+    const cookieParts = []
+    let len = 0
+    for (const [name, val] of map.entries()) {
+      const piece = `${name}=${val}`
+      const added = piece.length + (cookieParts.length ? 2 : 0)
+      if (cookieParts.length >= COOKIE_JAR_MAX_PAIRS || len + added > COOKIE_JAR_MAX_LEN) break
+      cookieParts.push(piece)
+      len += added
+    }
+    const args = ['curl', shQuote('https://claude.ai/api/organizations'), '-H', shQuote('accept: application/json')]
+    if (typeof given.languages === 'string' && given.languages) {
+      args.push('-H', shQuote(`accept-language: ${given.languages}`))
+    }
+    if (given.platform === 'Windows' || given.platform === 'macOS') {
+      args.push('-H', shQuote(`sec-ch-ua-platform: "${given.platform}"`))
+    }
+    const hints = given.hints && typeof given.hints === 'object' ? given.hints : null
+    if (hints) {
+      for (const [field, header] of [
+        ['sec_ch_ua_arch', 'sec-ch-ua-arch'],
+        ['sec_ch_ua_bitness', 'sec-ch-ua-bitness'],
+        ['sec_ch_ua_model', 'sec-ch-ua-model'],
+        ['sec_ch_ua_platform_version', 'sec-ch-ua-platform-version'],
+        ['sec_ch_ua_full_version', 'sec-ch-ua-full-version'],
+        ['sec_ch_ua_full_version_list', 'sec-ch-ua-full-version-list'],
+      ]) {
+        if (typeof hints[field] === 'string' && hints[field]) {
+          args.push('-H', shQuote(`${header}: ${hints[field]}`))
+        }
+      }
+    }
+    args.push('-b', shQuote(cookieParts.join('; ')))
+    return args.join(' ')
   }
 
   /**
@@ -461,7 +582,7 @@
     return out
   }
 
-  const api = { SERVICES, ORDER, serviceOfCookie, planOf, planLabel, validEmail, googleEmail, googleAccountUrl, signedInByCookies, googleExport, canCopy, PROFILE, profileOf, CLAUDE_PROFILE_COOKIES, CLAUDE_PROFILE_URL, profileCookieValue, clientPlatform, clientLanguages, uaHints }
+  const api = { SERVICES, ORDER, serviceOfCookie, planOf, planLabel, validEmail, googleEmail, googleAccountUrl, signedInByCookies, googleExport, canCopy, PROFILE, profileOf, CLAUDE_PROFILE_COOKIES, CLAUDE_PROFILE_URL, profileCookieValue, keepClaudeCookie, claudeCookieJar, buildClaudeCurl, clientPlatform, clientLanguages, uaHints }
   root.AstrumServices = api
   if (typeof module !== 'undefined' && module.exports) module.exports = api
 })(typeof globalThis !== 'undefined' ? globalThis : self)

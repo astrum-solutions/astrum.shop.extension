@@ -9,7 +9,7 @@
 //    которых в магазинной сборке прав нет. ⚠️ В магазин не идёт: право `webNavigation` показывает при установке предупреждение
 //    «Чтение истории», а поставившим отключает расширение до согласия.
 //  • `--copy-only` — запасная версия без передачи: расширение только копирует сессию в буфер. Скрипта страницы,
-//    доступа к сайтам магазина и прав `scripting`, `activeTab` и `webRequest` в ней нет совсем (на случай, если магазин расширений не
+//    доступа к сайтам магазина и прав `scripting`, `activeTab`, `webRequest` и `declarativeNetRequestWithHostAccess` в ней нет совсем (на случай, если магазин расширений не
 //    пропустит версию с передачей). Окно для страницы проверки личности Claude в ней не показывается: без `activeTab`
 //    адрес вкладки не виден, и окно остаётся списком сервисов.
 //  • `--zip` — архив для загрузки в магазин. ⚠️ Сначала прогоняются тесты (`tests/`): красные — архива нет. Сторож
@@ -30,7 +30,9 @@ export function buildManifest(source, { dev = false, diag = false, copyOnly = fa
   const manifest = JSON.parse(JSON.stringify(source))
   if (copyOnly) {
     delete manifest.content_scripts
-    manifest.permissions = manifest.permissions.filter((p) => p !== 'scripting' && p !== 'activeTab' && p !== 'webRequest')
+    manifest.permissions = manifest.permissions.filter(
+      (p) => p !== 'scripting' && p !== 'activeTab' && p !== 'webRequest' && p !== 'declarativeNetRequestWithHostAccess'
+    )
     manifest.host_permissions = manifest.host_permissions.filter((h) => !SITES.includes(h))
     return manifest
   }

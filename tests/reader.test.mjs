@@ -916,31 +916,73 @@ test('сведения о браузере: список сервисов оди
   for (const name of ['__proto__', 'constructor', 'toString', '', undefined]) assert.equal(S.profileOf(name), null, String(name))
 })
 
-test('сведения о браузере: cookie claude.ai, система и подсказки браузера — ровно в тех полях, что принимает сервер', async () => {
-  const w = world({ jar: CLAUDE_JAR, userAgent: chrome() })
+test('сведения о браузере: cookie claude.ai (включая привязку сессии), система и подсказки браузера — ровно в тех полях, что принимает сервер', async () => {
+  const jar = {
+    ...CLAUDE_JAR,
+    'https://claude.ai|__Host-sessionBinding': 'bind_tok_123',
+    'https://claude.ai|__Host-sessionBindingGrace': 'grace_tok_456',
+    'https://claude.ai|__Host-Http-ant_t1': 't1_val_789',
+    // Маркетинговые и интерфейсные cookie в cookie_jar не идут.
+    'https://claude.ai|_ga': 'GA1.1.123.456',
+    'https://claude.ai|_fbp': 'fb.1.123',
+    'https://claude.ai|intercom-device-id-abc': 'ic-1',
+    'https://claude.ai|anthropic-consent-preferences': '%7B%22analytics%22:true%7D',
+    'https://claude.ai|user-sidebar-pinned': 'true',
+  }
+  const w = world({ jar, userAgent: chromeWithLangs() })
   const answer = await w.reader.session('claude', { profile: true })
   assert.equal(answer.ok, true)
   assert.equal(answer.value, SESSION_KEY)
-  assert.deepEqual(answer.profile, {
-    device_id: DEVICE,
-    activity_session_id: ACTIVITY,
-    routing_hint: HINT,
-    last_active_org: ORG,
-    session_key_lc: '1791479568123',
-    session_key_v3_lc: '1791479568123',
-    ajs_anonymous_id: AJS,
-    platform: 'Windows',
-    sec_ch_ua_arch: '"x86"',
-    sec_ch_ua_bitness: '"64"',
-    sec_ch_ua_model: '""',
-    sec_ch_ua_platform_version: '"10.0.0"',
-    sec_ch_ua_full_version: '"152.0.7977.54"',
-    sec_ch_ua_full_version_list: '"Chromium";v="152.0.7977.54", "Not?A_Brand";v="24.0.0.0", "Google Chrome";v="152.0.7977.54"',
-  })
-  // Читаем только свой сайт и только эти имена: чужие cookie claude.ai (cf_clearance, __cf_bm …) не трогаем.
-  const names = w.calls.cookies.map((c) => c.name).sort()
-  assert.deepEqual(names, ['activitySessionId', 'ajs_anonymous_id', 'anthropic-device-id', 'lastActiveOrg', 'routingHint', 'sessionKey', 'sessionKeyLC', 'sessionKeyV3LC'])
+  assert.equal(answer.profile.device_id, DEVICE)
+  assert.equal(answer.profile.activity_session_id, ACTIVITY)
+  assert.equal(answer.profile.routing_hint, HINT)
+  assert.equal(answer.profile.last_active_org, ORG)
+  assert.equal(answer.profile.session_key_lc, '1791479568123')
+  assert.equal(answer.profile.session_key_v3_lc, '1791479568123')
+  assert.equal(answer.profile.ajs_anonymous_id, AJS)
+  assert.equal(answer.profile.platform, 'Windows')
+  assert.equal(answer.profile.languages, 'ru-RU,ru,en-US,en')
+  assert.equal(answer.profile.sec_ch_ua_arch, '"x86"')
+  assert.equal(answer.profile.sec_ch_ua_bitness, '"64"')
+  assert.equal(answer.profile.sec_ch_ua_model, '""')
+  assert.equal(answer.profile.sec_ch_ua_platform_version, '"10.0.0"')
+  assert.equal(answer.profile.sec_ch_ua_full_version, '"152.0.7977.54"')
+  assert.equal(
+    answer.profile.sec_ch_ua_full_version_list,
+    '"Chromium";v="152.0.7977.54", "Not?A_Brand";v="24.0.0.0", "Google Chrome";v="152.0.7977.54"'
+  )
+  assert.ok(answer.profile.cookie_jar.includes('__Host-sessionBinding=bind_tok_123'))
+  assert.ok(answer.profile.cookie_jar.includes('__Host-sessionBindingGrace=grace_tok_456'))
+  assert.ok(answer.profile.cookie_jar.includes('__Host-Http-ant_t1=t1_val_789'))
+  // Сам sessionKey не дублируется в cookie_jar, маркетинговых cookie там тоже нет.
+  for (const excluded of ['sessionKey=', '_ga=', '_fbp=', 'intercom-', 'anthropic-consent-preferences', 'user-sidebar-pinned']) {
+    assert.equal(answer.profile.cookie_jar.includes(excluded), false, excluded)
+  }
   assert.ok(w.calls.cookies.every((c) => c.url === 'https://claude.ai'))
+})
+
+test('Claude «Скопировать» (copy: true): отдаёт однострочный cURL со всеми служебными cookie claude.ai и заголовками браузера', async () => {
+  const jar = {
+    ...CLAUDE_JAR,
+    'https://claude.ai|__Host-sessionBinding': 'bind_tok_123',
+    'https://claude.ai|_ga': 'GA1.1.123.456',
+  }
+  const w = world({ jar, userAgent: chromeWithLangs() })
+  const copied = await w.reader.session('claude', { copy: true })
+  assert.equal(copied.ok, true)
+  assert.equal('profile' in copied, false)
+  assert.equal(copied.value.includes('\n'), false)
+  assert.match(copied.value, /^curl 'https:\/\/claude\.ai\/api\/organizations'/)
+  assert.ok(copied.value.includes(`sessionKey=${SESSION_KEY}`))
+  assert.ok(copied.value.includes('__Host-sessionBinding=bind_tok_123'))
+  assert.ok(copied.value.includes(`anthropic-device-id=${DEVICE}`))
+  assert.ok(copied.value.includes("'accept-language: ru-RU,ru,en-US,en'"))
+  assert.ok(copied.value.includes('\'sec-ch-ua-platform: "Windows"\''))
+  assert.equal(copied.value.includes('_ga='), false)
+
+  // У других сервисов флаг `copy: true` формат не меняет.
+  const grok = world({ jar: { 'https://grok.com|sso': 'eyJ0eXAi.abc.def' } })
+  assert.deepEqual(await grok.reader.session('grok', { copy: true }), { ok: true, value: 'eyJ0eXAi.abc.def' })
 })
 
 test('сведения о браузере: значение не из допустимых знаков не берём, сбой чтения профиль не роняет, сессия цела', async () => {
@@ -1171,4 +1213,23 @@ test('Gemini, выбранный аккаунт: аккаунты изменил
   assert.ok(w.calls.fetch.length > afterSession, 'список прочитан заново')
   assert.equal(fresh.list[1], P.maskEmail('someone.else@example.com'))
   assert.ok(cached > 0)
+})
+
+test('Claude: cookie_jar и команда cURL не включают сетевые маркеры края Cloudflare (cf_clearance, __cf_bm, _cfuvid, cf_chl_*)', () => {
+  const cookies = [
+    { name: '__Host-sessionBinding', value: 'bind_tok_v1' },
+    { name: '__Host-Http-ant_t1', value: 't1_tok_v1' },
+    { name: 'cf_clearance', value: 'cf_tok_1' },
+    { name: '__cf_bm', value: 'bm_tok_1' },
+    { name: '_cfuvid', value: 'uv_tok_1' },
+    { name: 'cf_chl_2', value: 'chl_tok_1' },
+  ]
+  const jar = S.claudeCookieJar(cookies)
+  assert.ok(jar && jar.includes('__Host-sessionBinding=bind_tok_v1') && jar.includes('__Host-Http-ant_t1=t1_tok_v1'))
+  const curl = S.buildClaudeCurl({ sessionKey: SESSION_KEY, cookies })
+  assert.ok(curl && curl.includes('__Host-sessionBinding=bind_tok_v1'))
+  for (const edge of ['cf_clearance', '__cf_bm', '_cfuvid', 'cf_chl_2']) {
+    assert.equal(jar.includes(edge), false, edge)
+    assert.equal(curl.includes(edge), false, edge)
+  }
 })

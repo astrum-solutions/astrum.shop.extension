@@ -42,6 +42,38 @@
   /** За чем следим в сети и куда подключаем скрипт окна: страницы Google. */
   const WATCH_URLS = ['https://*.google.com/*']
   const WATCH_ID = 'astrum-confirm-watch'
+  /** Временное правило заголовков только для вкладки окна проверки (`safarivc` отвечает 400 настольным браузерам не от Apple). */
+  const HEADER_RULE_ID = 1
+  const DESKTOP_HEADERS = [
+    'sec-ch-ua',
+    'sec-ch-ua-arch',
+    'sec-ch-ua-bitness',
+    'sec-ch-ua-form-factors',
+    'sec-ch-ua-full-version',
+    'sec-ch-ua-full-version-list',
+    'sec-ch-ua-mobile',
+    'sec-ch-ua-model',
+    'sec-ch-ua-platform',
+    'sec-ch-ua-platform-version',
+    'sec-ch-ua-wow64',
+    'x-chrome-id-consistency-request',
+    'x-chrome-connected',
+  ]
+  const RULE_TYPES = [
+    'main_frame',
+    'sub_frame',
+    'stylesheet',
+    'script',
+    'image',
+    'font',
+    'object',
+    'xmlhttprequest',
+    'ping',
+    'csp_report',
+    'media',
+    'websocket',
+    'other',
+  ]
 
   /** Адрес без запроса и фрагмента — для журнала: в запросе одноразовый код. */
   function shapeOf(url) {
@@ -116,8 +148,49 @@
       }
     }
 
-    // Поток засыпает и просыпается заново: запись прежней проверки, если осталась, больше никому не нужна.
+    /**
+     * Включить временное правило заголовков ТОЛЬКО для вкладки окна проверки (`tabIds: [tabId]`): встроенную страницу
+     * `accounts.google.com/embedded/setup/v2/safarivc` Google открывает лишь с мобильным `User-Agent` iOS, а настольным
+     * браузерам на Windows и Linux отвечает ошибкой 400. Чужие вкладки правило не затрагивает и снимается при закрытии окна.
+     */
+    async function headersOn(tabId, agent) {
+      if (!agent || typeof tabId !== 'number') return false
+      if (!api.declarativeNetRequest || typeof api.declarativeNetRequest.updateSessionRules !== 'function') return false
+      const requestHeaders = [
+        { header: 'user-agent', operation: 'set', value: agent },
+        ...DESKTOP_HEADERS.map((header) => ({ header, operation: 'remove' })),
+      ]
+      try {
+        await api.declarativeNetRequest.updateSessionRules({
+          removeRuleIds: [HEADER_RULE_ID],
+          addRules: [
+            {
+              id: HEADER_RULE_ID,
+              priority: 1,
+              action: { type: 'modifyHeaders', requestHeaders },
+              condition: { tabIds: [tabId], requestDomains: ['google.com'], resourceTypes: RULE_TYPES },
+            },
+          ],
+        })
+        return true
+      } catch {
+        return false
+      }
+    }
+
+    function headersOff() {
+      if (!api.declarativeNetRequest || typeof api.declarativeNetRequest.updateSessionRules !== 'function') return
+      try {
+        const done = api.declarativeNetRequest.updateSessionRules({ removeRuleIds: [HEADER_RULE_ID] })
+        if (done && typeof done.catch === 'function') done.catch(() => undefined)
+      } catch {
+        /* нечего снимать */
+      }
+    }
+
+    // Поток засыпает и просыпается заново: записи прежней проверки, если остались, больше никому не нужны.
     watchOff()
+    headersOff()
 
     /** Закрыть окно и сказать вкладке-хозяину итог. Второй раз на тот же поток не срабатывает. */
     function finish(result, quiet) {
@@ -127,6 +200,7 @@
       clearTimer(current.timer)
       detach()
       watchOff()
+      headersOff()
       if (current.windowId !== null) {
         try {
           const closing = api.windows.remove(current.windowId)
@@ -223,9 +297,23 @@
         finish({ ok: false, code: 'replaced' }, false)
       }
       await watchOn()
+      const agent = P.confirmAgentOf(task.url)
+      const rewriteTab = Boolean(
+        agent &&
+          api.declarativeNetRequest &&
+          typeof api.declarativeNetRequest.updateSessionRules === 'function' &&
+          api.tabs &&
+          typeof api.tabs.update === 'function'
+      )
       let created
       try {
-        created = await api.windows.create({ url: task.url, type: 'popup', width: WINDOW.width, height: WINDOW.height, focused: true })
+        created = await api.windows.create({
+          url: rewriteTab ? 'about:blank' : task.url,
+          type: 'popup',
+          width: WINDOW.width,
+          height: WINDOW.height,
+          focused: true,
+        })
       } catch {
         watchOff()
         return { ok: false, code: 'unavailable' }
@@ -251,6 +339,20 @@
         timer: setTimer(() => finish({ ok: false, code: 'timeout' }, false), Math.max(1000, task.until - now())),
       }
       attach()
+      if (rewriteTab) {
+        await headersOn(tab.id, agent)
+        // Если окно успели закрыть, пока ставилось правило, переход уже не нужен.
+        if (!flow || flow.tabId !== tab.id) {
+          headersOff()
+          return { ok: false, code: 'unavailable' }
+        }
+        try {
+          await api.tabs.update(tab.id, { url: task.url })
+        } catch {
+          finish(null, true)
+          return { ok: false, code: 'unavailable' }
+        }
+      }
       return { ok: true }
     }
 
@@ -267,7 +369,7 @@
     return { start, alive, seen, finish }
   }
 
-  const api = { createConfirm, shapeOf, WINDOW, WATCH_ID, WATCH_URLS }
+  const api = { createConfirm, shapeOf, WINDOW, WATCH_ID, WATCH_URLS, HEADER_RULE_ID, DESKTOP_HEADERS }
   root.AstrumConfirm = api
   if (typeof module !== 'undefined' && module.exports) module.exports = api
 })(typeof globalThis !== 'undefined' ? globalThis : self)

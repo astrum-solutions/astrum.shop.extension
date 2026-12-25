@@ -75,7 +75,11 @@
           account = P.accountOk(message.account)
           if (!account) return { ok: false, code: 'bad_account' }
         }
-        const answer = await reader.session(service, { profile: wantsProfile, ...(account ? { account } : {}) })
+        const answer = await reader.session(service, {
+          profile: wantsProfile,
+          ...(who === 'popup' ? { copy: true } : {}),
+          ...(account ? { account } : {}),
+        })
         if (who === 'page' && tabOf(sender) !== null) {
           if (answer && answer.ok) released.set(tabOf(sender), { service, at: now() })
           else released.delete(tabOf(sender))

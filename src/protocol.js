@@ -233,6 +233,9 @@
   /** Адрес проверки: страница встроенной проверки Google. */
   const CONFIRM_HOST = 'accounts.google.com'
   const CONFIRM_PATH = '/embedded/setup/'
+  const CONFIRM_OAUTH_PATHS = ['/o/oauth2/auth', '/o/oauth2/v2/auth']
+  /** Потолок длины адреса окна проверки (в хвосте `#igresponse` передаётся подпись сессии проверки, которая бывает длиннее 8 КБ). */
+  const CONFIRM_URL_MAX = 65536
   /** Адрес возврата — приложение Google (`com.google.sso.<клиент>:/authCallback`); у него своя схема, и браузер его не открывает. */
   const CONFIRM_BACK = /^com\.google\.sso\.[A-Za-z0-9._-]{1,200}:\/authCallback$/
   const CONFIRM_ID = /^[A-Za-z0-9._:-]{1,128}$/
@@ -242,6 +245,8 @@
   const CONFIRM_DEFAULT_MS = 10 * 60 * 1000
   /** Адрес, в котором есть пробелы, управляющие знаки или обратный слеш, — не наш: разбор у браузера и других разборщиков расходится. */
   const BAD_URL_CHARS = /[\\\x00-\x20\x7f-\x9f]/
+  /** Внутри параметров запроса окна допускается обычный пробел (`new URL` кодирует его в `%20`), но управляющие знаки и `\` запрещены везде. */
+  const BAD_URL_CTRL = /[\\\x00-\x1f\x7f-\x9f]/
 
   /** Сервис просит подтвердить вход прямо сейчас: назван кнопкой, это тот, что ждёт заказ, и заказ именно в этом этапе. */
   function mayConfirm(service, wants, stage) {
@@ -265,20 +270,23 @@
     const id = typeof raw.id === 'string' ? raw.id.trim() : ''
     if (!CONFIRM_ID.test(id)) return null
     const url = typeof raw.url === 'string' ? raw.url.trim() : ''
-    if (!url || url.length > URL_MAX || BAD_URL_CHARS.test(url)) return null
+    const head = url.split(/[?#]/)[0]
+    if (!url || BAD_URL_CTRL.test(url) || head.includes(' ') || head.includes('/.') || /%2e/i.test(head)) return null
     let parsed
     try {
       parsed = new URL(url)
     } catch {
       return null
     }
+    if (parsed.href.length > CONFIRM_URL_MAX) return null
+    const pathOk = parsed.pathname.startsWith(CONFIRM_PATH) || CONFIRM_OAUTH_PATHS.includes(parsed.pathname)
     const ok =
       parsed.protocol === 'https:' &&
       parsed.hostname === CONFIRM_HOST &&
       parsed.port === '' &&
       parsed.username === '' &&
       parsed.password === '' &&
-      parsed.pathname.startsWith(CONFIRM_PATH)
+      pathOk
     if (!ok) return null
     const back = confirmBackOf(raw.back)
     if (!back) return null
@@ -290,15 +298,96 @@
   }
 
   /**
-   * Адрес возврата Google, если `candidate` — он: начинается с базы из задания, дальше — только запрос или фрагмент.
+   * Заголовок `User-Agent` для встроенной страницы проверки Google (`safarivc`), или `null`, если адрес в подмене не нуждается.
+   * Эту страницу (`accounts.google.com/embedded/setup/…/safarivc`) Google отдаёт только устройствам Apple, а браузерам на
+   * Windows, Linux и Android отвечает ошибкой 400. Версия iOS берётся из параметра `system_version` самой ссылки, чтобы
+   * заголовок запроса совпадал с параметрами сессии проверки.
+   */
+  function confirmAgentOf(url) {
+    if (typeof url !== 'string' || !url || url.length > CONFIRM_URL_MAX || BAD_URL_CTRL.test(url) || url.split(/[?#]/)[0].includes(' ')) return null
+    let parsed
+    try {
+      parsed = new URL(url)
+    } catch {
+      return null
+    }
+    const fits =
+      parsed.protocol === 'https:' &&
+      parsed.hostname === CONFIRM_HOST &&
+      parsed.port === '' &&
+      parsed.username === '' &&
+      parsed.password === '' &&
+      parsed.pathname.startsWith(CONFIRM_PATH) &&
+      parsed.pathname.endsWith('/safarivc')
+    if (!fits) return null
+    const rawVer = parsed.searchParams.get('system_version') || ''
+    const ver = /^\d{1,2}(?:\.\d{1,2}){1,2}$/.test(rawVer) ? rawVer.replace(/\./g, '_') : '18_5'
+    return 'Mozilla/5.0 (iPhone; CPU iPhone OS ' + ver + ' like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1'
+  }
+
+  function directCallbackOf(candidate, back) {
+    if (typeof candidate !== 'string' || typeof back !== 'string') return null
+    if (candidate.length > URL_MAX || BAD_URL_CHARS.test(candidate)) return null
+    if (!candidate.startsWith(back)) return null
+    const rest = candidate.slice(back.length)
+    return rest === '' || rest[0] === '?' || rest[0] === '#' ? candidate : null
+  }
+
+  /**
+   * На пути `safarivc` Google иногда ведёт к адресу приложения через свои промежуточные страницы
+   * (`https://accounts.google.com/CheckCookie?…&continue=…/SafariVCRedirect?redirect_uri=…` и `/SafariVCRedirect?redirect_uri=…`),
+   * где готовый адрес приложения с одноразовым кодом (`code` / `authorization_code`) лежит в `redirect_uri`. Если браузер
+   * останавливается на промежуточной странице без перехода на схему приложения, достаём адрес приложения оттуда — и дальше
+   * проверяем тем же `directCallbackOf` против базы задания.
+   */
+  function handoffCallbackOf(candidate) {
+    if (typeof candidate !== 'string' || !candidate.startsWith('https://')) return null
+    let u
+    try {
+      u = new URL(candidate)
+    } catch {
+      return null
+    }
+    const cleanGoogle = (parsed) =>
+      parsed.protocol === 'https:' && parsed.hostname === CONFIRM_HOST && parsed.port === '' && parsed.username === '' && parsed.password === '' && parsed.hash === ''
+    if (!cleanGoogle(u)) return null
+    if (u.pathname === '/CheckCookie') {
+      const continues = u.searchParams.getAll('continue')
+      if (continues.length !== 1 || !continues[0]) return null
+      try {
+        u = new URL(continues[0])
+      } catch {
+        return null
+      }
+      if (!cleanGoogle(u) || u.pathname !== '/SafariVCRedirect') return null
+    }
+    if (u.pathname !== '/SafariVCRedirect') return null
+    const redirects = u.searchParams.getAll('redirect_uri')
+    if (redirects.length !== 1 || !redirects[0] || BAD_URL_CHARS.test(redirects[0])) return null
+    let inner
+    try {
+      inner = new URL(redirects[0])
+    } catch {
+      return null
+    }
+    if (inner.hash !== '' || inner.searchParams.has('error')) return null
+    const codes = [...inner.searchParams.getAll('code'), ...inner.searchParams.getAll('authorization_code')].filter((c) => c && c.trim())
+    return codes.length === 1 ? redirects[0] : null
+  }
+
+  /**
+   * Адрес возврата Google, если `candidate` — он: начинается с базы из задания, дальше — только запрос или фрагмент
+   * (напрямую или внутри промежуточной страницы возврата `SafariVCRedirect` самого Google с готовым одноразовым кодом).
    * ⚠️ Не «похожий»: `com.google.sso.чужой:/authCallback` и `…/authCallbackX` — другой адрес, их странице не отдаём.
    */
   function callbackOf(candidate, task) {
     if (typeof candidate !== 'string' || !task || typeof task.back !== 'string') return null
-    if (candidate.length > URL_MAX || BAD_URL_CHARS.test(candidate)) return null
-    if (!candidate.startsWith(task.back)) return null
-    const rest = candidate.slice(task.back.length)
-    return rest === '' || rest[0] === '?' || rest[0] === '#' ? candidate : null
+    if (candidate.length > CONFIRM_URL_MAX || BAD_URL_CTRL.test(candidate)) return null
+    const direct = directCallbackOf(candidate, task.back)
+    if (direct) return direct
+    if (BAD_URL_CHARS.test(candidate)) return null
+    const unwrapped = handoffCallbackOf(candidate)
+    return unwrapped ? directCallbackOf(unwrapped, task.back) : null
   }
 
   /**
@@ -583,6 +672,7 @@
     CONFIRM_ATTR,
     CONFIRM_EVENT,
     CONFIRM_SERVICES,
+    CONFIRM_URL_MAX,
     ACCOUNTS_ATTR,
     ACCOUNT_ATTR,
     ACCOUNT_MASK_ATTR,
@@ -596,6 +686,7 @@
     mayConfirm,
     confirmBackOf,
     confirmTaskOf,
+    confirmAgentOf,
     callbackOf,
     confirmTarget,
     originsOf,
